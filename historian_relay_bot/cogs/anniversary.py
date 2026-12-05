@@ -16,6 +16,41 @@ MAX_CAPSULE_MESSAGE_LENGTH = 1000
 MIN_CAPSULE_YEARS = 1
 MAX_CAPSULE_YEARS = 10
 
+# (duration in days, label) — used to find the historical span closest in
+# length to how long the server has existed, for a fun comparison on /anniversary.
+HISTORICAL_SPANS: list[tuple[int, str]] = [
+    (13, "the Cuban Missile Crisis"),
+    (100, "the Hundred Days Offensive that helped end World War I"),
+    (111, "Napoleon's Hundred Days before Waterloo"),
+    (300, "Napoleon's exile on Elba"),
+    (318, "the Reign of Terror"),
+    (326, "the reign of King Edward VIII"),
+    (334, "the Berlin Airlift"),
+    (793, "the construction of the Eiffel Tower"),
+    (872, "the Siege of Leningrad"),
+    (1095, "the Korean War"),
+    (1095, "the Spanish Civil War"),
+    (1095, "NASA's Apollo program moon landings (Apollo 11 through 17)"),
+    (1461, "World War I"),
+    (1461, "the American Civil War"),
+    (1461, "the Manhattan Project"),
+    (2192, "World War II"),
+    (2556, "the California Gold Rush"),
+    (2922, "Julius Caesar's conquest of Gaul"),
+    (3653, "the French Revolution"),
+    (3653, "the Trojan War, by Homer's telling"),
+    (3653, "China's Cultural Revolution"),
+    (4018, "the United States' military involvement in the Vietnam War"),
+    (4383, "Christopher Columbus's four voyages to the Americas"),
+    (4747, "Prohibition in the United States"),
+    (5114, "the Weimar Republic"),
+    (6209, "the Second Punic War between Rome and Carthage"),
+    (7305, "the construction of the Great Pyramid of Giza"),
+    (9861, "the Peloponnesian War"),
+    (10957, "the Thirty Years' War"),
+    (42367, "the Hundred Years' War"),
+]
+
 
 def _humanize_age(delta: datetime.timedelta) -> str:
     years, remaining_days = divmod(delta.days, 365)
@@ -24,6 +59,11 @@ def _humanize_age(delta: datetime.timedelta) -> str:
         parts.append(f"{years} year{'s' if years != 1 else ''}")
     parts.append(f"{remaining_days} day{'s' if remaining_days != 1 else ''}")
     return " and ".join(parts)
+
+
+def _closest_historical_span(target_days: int) -> str:
+    _, label = min(HISTORICAL_SPANS, key=lambda item: abs(item[0] - target_days))
+    return label
 
 
 class AnniversaryCog(commands.Cog):
@@ -74,6 +114,13 @@ class AnniversaryCog(commands.Cog):
             role = guild.get_role(self.bot.cfg.FOUNDER_ROLE_ID)
             if role:
                 embed.add_field(name="Founding Members Still Here", value=str(len(role.members)), inline=True)
+
+        fun_fact_label = _closest_historical_span(age.days)
+        embed.add_field(
+            name="Fun Fact",
+            value=f"That's about as long as **{fun_fact_label}** lasted.",
+            inline=False,
+        )
 
         embed.set_footer(text="Here's to many more years of history.")
         if guild.icon:
