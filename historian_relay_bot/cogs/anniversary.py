@@ -17,6 +17,10 @@ MAX_PENDING_CAPSULES_PER_USER = 3
 MAX_CAPSULE_MESSAGE_LENGTH = 1000
 MIN_CAPSULE_YEARS = 1
 MAX_CAPSULE_YEARS = 10
+OLDTIMERS_LIMIT = 10
+
+# Renders member mentions as text without actually pinging them.
+_SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False)
 
 # (duration in days, label) — a pool of historical spans to compare the
 # server's age against on /anniversary. A handful of the closest matches are
@@ -119,6 +123,8 @@ class AnniversaryCog(commands.Cog):
       revealed N years later (the prefix form always seals for 1 year).
     - /tenure (+ !tenure): how long you've been a member relative to the
       server's whole history, plus a tenure nickname (no role involved).
+    - /oldtimers (+ !oldtimers): leaderboard of the longest-serving members
+      still in the server.
     """
 
     def __init__(self, bot: commands.Bot):
@@ -337,6 +343,47 @@ class AnniversaryCog(commands.Cog):
             return await ctx.send("Couldn't figure out when you joined.")
 
         await ctx.send(embed=self._build_tenure_embed(ctx.guild, ctx.author))
+
+    # --------------------------
+    # /oldtimers
+    # --------------------------
+
+    def _build_oldtimers_embed(self, guild: discord.Guild) -> discord.Embed:
+        now = discord.utils.utcnow()
+        members = [m for m in guild.members if not m.bot and m.joined_at is not None]
+        members.sort(key=lambda m: m.joined_at)
+        top = members[:OLDTIMERS_LIMIT]
+
+        embed = discord.Embed(
+            title="🏺 Old Timers",
+            description=f"The {len(top)} longest-serving members still in **{guild.name}**.",
+            color=discord.Color.dark_gold(),
+        )
+        if not top:
+            embed.description = "No members to rank yet."
+            return embed
+
+        lines = []
+        for rank, member in enumerate(top, start=1):
+            tenure = now - member.joined_at
+            lines.append(f"**{rank}.** {member.mention} — {_humanize_age(tenure)}")
+        embed.add_field(name="Ranking", value="\n".join(lines), inline=False)
+        return embed
+
+    @app_commands.command(name="oldtimers", description=f"See the {OLDTIMERS_LIMIT} longest-serving members still here.")
+    async def oldtimers_slash(self, interaction: discord.Interaction):
+        if not interaction.guild:
+            return await interaction.response.send_message("Server only.", ephemeral=True)
+        await interaction.response.send_message(
+            embed=self._build_oldtimers_embed(interaction.guild),
+            allowed_mentions=_SAFE_MENTIONS,
+        )
+
+    @commands.command(name="oldtimers")
+    async def oldtimers_text_cmd(self, ctx: commands.Context):
+        if not ctx.guild:
+            return
+        await ctx.send(embed=self._build_oldtimers_embed(ctx.guild), allowed_mentions=_SAFE_MENTIONS)
 
 
 async def setup(bot: commands.Bot):
