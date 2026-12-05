@@ -227,20 +227,15 @@ Three standalone, GuessYear-independent features:
 
 - **`/anniversary`** (+ `!anniversary`) — a celebration card showing how long the server has
   existed (computed from Discord's own server-creation date, so it stays accurate every year,
-  not just once), current member count, and (if `FOUNDER_ROLE_ID` is set) how many founding
-  members are still around.
+  not just once), current member count, and a random fun fact comparing the server's age to a
+  real historical span of similar length (e.g. "That's about as long as World War I lasted").
 - **`/timecapsule message:<text> years:<1-10, default 1>`** — seals a message that's publicly
   revealed in `TIME_CAPSULE_CHANNEL_ID` once the chosen number of years has passed. Capped at
   3 pending capsules per user. Inert (replies that it isn't set up) until
   `TIME_CAPSULE_CHANNEL_ID` is configured.
-- **`/founder`** — any member can check whether they joined within `FOUNDER_CUTOFF_DAYS` of the
-  server's creation date and, if so, is automatically granted `FOUNDER_ROLE_ID` as a permanent
-  badge. **`/founder_scan`** (mods only) bulk-grants it to every eligible member at once — the
-  practical way to roll this out to existing members, since `/founder` only checks the person
-  running it.
+- **`/founder`** — shows how long the caller has been a member relative to the server's entire
+  history (e.g. "that's 42% of this server's entire history"), plus a tenure nickname from
+  "Fresh Meat 🐣" (under a month) up to "Old AF 💀" (4+ years). No role involved.
 
 Config (env or `CONFIG_JSON`):
 - `TIME_CAPSULE_CHANNEL_ID` (optional) — channel revealed capsules get posted to.
-- `FOUNDER_ROLE_ID` (optional) — the Discord role granted as the Founder badge.
-- `FOUNDER_CUTOFF_DAYS` (default `90`) — how many days after server creation still counts as
-  "founding."

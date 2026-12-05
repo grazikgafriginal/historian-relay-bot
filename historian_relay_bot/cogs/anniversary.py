@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import datetime
 import logging
 import random
@@ -75,6 +74,23 @@ HISTORICAL_SPANS: list[tuple[int, str]] = [
 # How many of the closest-matching spans to randomly choose between.
 HISTORICAL_SPAN_CANDIDATES = 8
 
+# (days of membership below this, nickname) — first match wins, in order.
+TENURE_TIERS: list[tuple[int, str]] = [
+    (30, "Fresh Meat 🐣"),
+    (182, "Newbie 🌱"),
+    (365, "Getting Comfortable 🙂"),
+    (730, "Regular 🎖️"),
+    (1460, "Veteran 🏛️"),
+]
+TENURE_TIER_FALLBACK = "Old AF 💀"  # 4+ years
+
+
+def _tenure_label(tenure_days: int) -> str:
+    for threshold, label in TENURE_TIERS:
+        if tenure_days < threshold:
+            return label
+    return TENURE_TIER_FALLBACK
+
 
 def _humanize_age(delta: datetime.timedelta) -> str:
     years, remaining_days = divmod(delta.days, 365)
@@ -97,8 +113,8 @@ class AnniversaryCog(commands.Cog):
 
     - /anniversary (+ !anniversary): a server-age celebration card.
     - /timecapsule: seal a message that gets publicly revealed N years later.
-    - /founder (+ /founder_scan for mods): a permanent role-badge for members
-      who joined within FOUNDER_CUTOFF_DAYS of the server's creation.
+    - /founder: how long you've been a member relative to the server's whole
+      history, plus a tenure nickname (no role involved).
     """
 
     def __init__(self, bot: commands.Bot):
@@ -110,9 +126,6 @@ class AnniversaryCog(commands.Cog):
 
     async def cog_unload(self) -> None:
         self._reveal_loop.cancel()
-
-    def _is_mod(self, member: discord.Member) -> bool:
-        return any(r.id == self.bot.cfg.MOD_ROLE_ID for r in member.roles)
 
     # --------------------------
     # /anniversary
@@ -135,11 +148,6 @@ class AnniversaryCog(commands.Cog):
             inline=True,
         )
         embed.add_field(name="Members", value=str(guild.member_count), inline=True)
-
-        if self.bot.cfg.FOUNDER_ROLE_ID:
-            role = guild.get_role(self.bot.cfg.FOUNDER_ROLE_ID)
-            if role:
-                embed.add_field(name="Founding Members Still Here", value=str(len(role.members)), inline=True)
 
         fun_fact_label = _random_historical_span(age.days)
         embed.add_field(
@@ -264,78 +272,35 @@ class AnniversaryCog(commands.Cog):
     # /founder
     # --------------------------
 
-    def _is_founder(self, guild: discord.Guild, member: discord.Member) -> bool:
-        if member.joined_at is None:
-            return False
-        cutoff = guild.created_at + datetime.timedelta(days=self.bot.cfg.FOUNDER_CUTOFF_DAYS)
-        return member.joined_at <= cutoff
+    def _build_tenure_embed(self, guild: discord.Guild, member: discord.Member) -> discord.Embed:
+        now = discord.utils.utcnow()
+        server_age = now - guild.created_at
+        tenure = now - member.joined_at
 
-    @app_commands.command(name="founder", description="Check whether you qualify for the Founder badge.")
+        pct = (tenure / server_age) * 100 if server_age.total_seconds() > 0 else 100.0
+        pct = max(0.0, min(100.0, pct))
+        label = _tenure_label(tenure.days)
+
+        embed = discord.Embed(
+            title=label,
+            description=(
+                f"**{member.display_name}** has been here for {_humanize_age(tenure)} — "
+                f"that's **{pct:.0f}%** of this server's entire history."
+            ),
+            color=discord.Color.blue(),
+        )
+        embed.add_field(name="Joined", value=discord.utils.format_dt(member.joined_at, style="D"), inline=True)
+        embed.add_field(name="Server Founded", value=discord.utils.format_dt(guild.created_at, style="D"), inline=True)
+        return embed
+
+    @app_commands.command(name="founder", description="See how long you've been here relative to the server's whole history.")
     async def founder(self, interaction: discord.Interaction):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             return await interaction.response.send_message("Server only.", ephemeral=True)
+        if interaction.user.joined_at is None:
+            return await interaction.response.send_message("Couldn't figure out when you joined.", ephemeral=True)
 
-        if not self.bot.cfg.FOUNDER_ROLE_ID:
-            return await interaction.response.send_message("The Founder badge isn't set up on this server yet.", ephemeral=True)
-
-        role = interaction.guild.get_role(self.bot.cfg.FOUNDER_ROLE_ID)
-        if not role:
-            return await interaction.response.send_message("The configured Founder role could not be found.", ephemeral=True)
-
-        member = interaction.user
-        if role in member.roles:
-            return await interaction.response.send_message("You already have the Founder badge. 🏛️", ephemeral=True)
-
-        if not self._is_founder(interaction.guild, member):
-            cutoff = interaction.guild.created_at + datetime.timedelta(days=self.bot.cfg.FOUNDER_CUTOFF_DAYS)
-            return await interaction.response.send_message(
-                f"Not quite — you joined on {discord.utils.format_dt(member.joined_at, style='D')}, "
-                f"after the Founder cutoff of {discord.utils.format_dt(cutoff, style='D')}.",
-                ephemeral=True,
-            )
-
-        try:
-            await member.add_roles(role, reason="Qualified for the Founder badge")
-        except discord.Forbidden:
-            return await interaction.response.send_message(
-                "I don't have permission to assign that role — please ask a moderator.", ephemeral=True
-            )
-
-        await interaction.response.send_message(f"🏛️ Welcome, Founder! {role.mention} has been added to your profile.", ephemeral=True)
-
-    @app_commands.command(name="founder_scan", description="Mods: grant the Founder badge to every eligible member at once.")
-    async def founder_scan(self, interaction: discord.Interaction):
-        if not interaction.guild or not isinstance(interaction.user, discord.Member):
-            return await interaction.response.send_message("Server only.", ephemeral=True)
-        if not self._is_mod(interaction.user):
-            return await interaction.response.send_message("Mods only.", ephemeral=True)
-
-        if not self.bot.cfg.FOUNDER_ROLE_ID:
-            return await interaction.response.send_message("The Founder badge isn't set up on this server yet.", ephemeral=True)
-
-        role = interaction.guild.get_role(self.bot.cfg.FOUNDER_ROLE_ID)
-        if not role:
-            return await interaction.response.send_message("The configured Founder role could not be found.", ephemeral=True)
-
-        await interaction.response.defer(ephemeral=True)
-
-        granted, failed = 0, 0
-        for member in interaction.guild.members:
-            if member.bot or role in member.roles:
-                continue
-            if not self._is_founder(interaction.guild, member):
-                continue
-            try:
-                await member.add_roles(role, reason="Founder badge bulk scan")
-                granted += 1
-                await asyncio.sleep(0.3)
-            except Exception:
-                failed += 1
-
-        result = f"✅ Granted the Founder badge to **{granted}** member(s)."
-        if failed:
-            result += f"\n⚠️ Failed for {failed} member(s) (missing permissions or API error)."
-        await interaction.followup.send(result, ephemeral=True)
+        await interaction.response.send_message(embed=self._build_tenure_embed(interaction.guild, interaction.user))
 
 
 async def setup(bot: commands.Bot):

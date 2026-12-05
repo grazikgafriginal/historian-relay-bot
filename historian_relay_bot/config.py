@@ -212,11 +212,9 @@ class BotConfig:
     ERA_THREAD_IDS: Dict[str, int] = field(default_factory=dict)
 
     # --------------------
-    # Anniversary features: /anniversary card, /timecapsule, /founder badge
+    # Anniversary features: /anniversary card, /timecapsule, /founder tenure check
     # --------------------
     TIME_CAPSULE_CHANNEL_ID: Optional[int] = None  # unset = feature inert
-    FOUNDER_ROLE_ID: Optional[int] = None  # unset = /founder and /founder_scan reply that it's not configured
-    FOUNDER_CUTOFF_DAYS: int = 90  # joined within this many days of server creation counts as a "Founder"
 
 
 def load_config() -> BotConfig:
@@ -318,6 +316,4 @@ def load_config() -> BotConfig:
         ERA_THREAD_IDS=era_thread_ids,
 
         TIME_CAPSULE_CHANNEL_ID=_get_optional_int("TIME_CAPSULE_CHANNEL_ID") or (int(data["TIME_CAPSULE_CHANNEL_ID"]) if data.get("TIME_CAPSULE_CHANNEL_ID") else None),
-        FOUNDER_ROLE_ID=_get_optional_int("FOUNDER_ROLE_ID") or (int(data["FOUNDER_ROLE_ID"]) if data.get("FOUNDER_ROLE_ID") else None),
-        FOUNDER_CUTOFF_DAYS=_get_int("FOUNDER_CUTOFF_DAYS", int(data.get("FOUNDER_CUTOFF_DAYS", 90))),
     )
