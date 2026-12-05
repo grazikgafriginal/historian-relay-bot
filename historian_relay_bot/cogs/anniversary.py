@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import random
@@ -11,6 +12,7 @@ from discord.ext import commands, tasks
 
 log = logging.getLogger("historian_relay.anniversary")
 
+CAKE_CANDLE_COUNT = 1  # Solo test. Set to 5 for the celebration.
 MAX_PENDING_CAPSULES_PER_USER = 3
 MAX_CAPSULE_MESSAGE_LENGTH = 1000
 MIN_CAPSULE_YEARS = 1
@@ -108,9 +110,59 @@ def _random_historical_span(target_days: int) -> str:
     return label
 
 
-class AnniversaryCog(commands.Cog):
-    """Three standalone anniversary-themed features, independent of GuessYear:
+class CakeView(discord.ui.View):
+    def __init__(self) -> None:
+        super().__init__(timeout=3600)
+        self.participants: list[int] = []
+        self.lock = asyncio.Lock()
+        self.message: discord.PartialMessage | None = None
 
+    def cake_text(self, participants: list[int]) -> str:
+        candles_left = CAKE_CANDLE_COUNT - len(participants)
+        if candles_left:
+            candles = "🕯️" * candles_left
+            instructions = (
+                "One candle, one wish!"
+                if CAKE_CANDLE_COUNT == 1
+                else f"{CAKE_CANDLE_COUNT} people, one candle each. Make a wish!"
+            )
+            return f"## 🎂 5th Anniversary Cake\n{candles}\n{instructions}"
+        names = ", ".join(f"<@{user_id}>" for user_id in participants)
+        return f"## 🎉 Happy 5 years!\nThanks for helping make a wish, {names}!"
+
+    @discord.ui.button(label="Blow out a candle", emoji="🕯️", style=discord.ButtonStyle.primary)
+    async def blow_out(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await interaction.response.defer()
+        async with self.lock:
+            if len(self.participants) == CAKE_CANDLE_COUNT or self.is_finished():
+                return await interaction.followup.send("The cake is finished!", ephemeral=True)
+            user_id = interaction.user.id
+            if user_id in self.participants:
+                return await interaction.followup.send("You already blew out a candle!", ephemeral=True)
+            participants = [*self.participants, user_id]
+            complete = len(participants) == CAKE_CANDLE_COUNT
+            await interaction.edit_original_response(
+                content=self.cake_text(participants),
+                view=None if complete else self,
+                allowed_mentions=discord.AllowedMentions.none(),
+            )
+            self.participants = participants
+            if complete:
+                self.stop()
+
+    async def on_timeout(self) -> None:
+        async with self.lock:
+            if self.message is not None and len(self.participants) < CAKE_CANDLE_COUNT:
+                try:
+                    await self.message.edit(content="🎂 The anniversary cake has closed.", view=None)
+                except discord.HTTPException:
+                    log.debug("Could not close the anniversary cake", exc_info=True)
+
+
+class AnniversaryCog(commands.Cog):
+    """Standalone anniversary-themed features, independent of GuessYear:
+
+    - /cake: an interactive anniversary cake.
     - /anniversary (+ !anniversary): a server-age celebration card.
     - /timecapsule (+ !timecapsule): seal a message that gets publicly
       revealed N years later (the prefix form always seals for 1 year).
@@ -161,6 +213,14 @@ class AnniversaryCog(commands.Cog):
         if guild.icon:
             embed.set_thumbnail(url=guild.icon.url)
         return embed
+
+    @app_commands.command(name="cake", description="Blow out candles for the server anniversary.")
+    @app_commands.guild_only()
+    async def cake(self, interaction: discord.Interaction) -> None:
+        view = CakeView()
+        await interaction.response.send_message(view.cake_text([]), view=view)
+        message = await interaction.original_response()
+        view.message = discord.PartialMessage(channel=message.channel, id=message.id)
 
     @app_commands.command(name="anniversary", description="Celebrate how long this server has been running.")
     async def anniversary_slash(self, interaction: discord.Interaction):
