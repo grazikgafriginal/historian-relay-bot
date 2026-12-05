@@ -61,6 +61,11 @@ Commands:
 
 guess by typing 1066 etc
 
+## 8-ball
+`/8ball question:<text>` or `!8ball <text>` — the classic Magic 8-Ball, 20 answers
+(10 affirmative, 5 non-committal, 5 negative), echoing the question back as a quote
+above the answer. Works with statements too, not just questions ending in "?".
+
 ## Notes
 - Reply-based publish: post your answer as a reply to the forwarded embed in the historians channel, then press “Publish Answer”.
 - Restart recovery: bot re-edits tracked queue/hist messages to reattach views.
