@@ -113,8 +113,8 @@ class AnniversaryCog(commands.Cog):
 
     - /anniversary (+ !anniversary): a server-age celebration card.
     - /timecapsule: seal a message that gets publicly revealed N years later.
-    - /founder: how long you've been a member relative to the server's whole
-      history, plus a tenure nickname (no role involved).
+    - /tenure (+ !tenure): how long you've been a member relative to the
+      server's whole history, plus a tenure nickname (no role involved).
     """
 
     def __init__(self, bot: commands.Bot):
@@ -269,7 +269,7 @@ class AnniversaryCog(commands.Cog):
         await self.bot.wait_until_ready()
 
     # --------------------------
-    # /founder
+    # /tenure
     # --------------------------
 
     def _build_tenure_embed(self, guild: discord.Guild, member: discord.Member) -> discord.Embed:
@@ -293,14 +293,23 @@ class AnniversaryCog(commands.Cog):
         embed.add_field(name="Server Founded", value=discord.utils.format_dt(guild.created_at, style="D"), inline=True)
         return embed
 
-    @app_commands.command(name="founder", description="See how long you've been here relative to the server's whole history.")
-    async def founder(self, interaction: discord.Interaction):
+    @app_commands.command(name="tenure", description="See how long you've been here relative to the server's whole history.")
+    async def tenure_slash(self, interaction: discord.Interaction):
         if not interaction.guild or not isinstance(interaction.user, discord.Member):
             return await interaction.response.send_message("Server only.", ephemeral=True)
         if interaction.user.joined_at is None:
             return await interaction.response.send_message("Couldn't figure out when you joined.", ephemeral=True)
 
         await interaction.response.send_message(embed=self._build_tenure_embed(interaction.guild, interaction.user))
+
+    @commands.command(name="tenure")
+    async def tenure_text_cmd(self, ctx: commands.Context):
+        if not ctx.guild or not isinstance(ctx.author, discord.Member):
+            return
+        if ctx.author.joined_at is None:
+            return await ctx.send("Couldn't figure out when you joined.")
+
+        await ctx.send(embed=self._build_tenure_embed(ctx.guild, ctx.author))
 
 
 async def setup(bot: commands.Bot):

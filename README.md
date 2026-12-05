@@ -233,9 +233,9 @@ Three standalone, GuessYear-independent features:
   revealed in `TIME_CAPSULE_CHANNEL_ID` once the chosen number of years has passed. Capped at
   3 pending capsules per user. Inert (replies that it isn't set up) until
   `TIME_CAPSULE_CHANNEL_ID` is configured.
-- **`/founder`** — shows how long the caller has been a member relative to the server's entire
-  history (e.g. "that's 42% of this server's entire history"), plus a tenure nickname from
-  "Fresh Meat 🐣" (under a month) up to "Old AF 💀" (4+ years). No role involved.
+- **`/tenure`** (+ `!tenure`) — shows how long the caller has been a member relative to the
+  server's entire history (e.g. "that's 42% of this server's entire history"), plus a tenure
+  nickname from "Fresh Meat 🐣" (under a month) up to "Old AF 💀" (4+ years). No role involved.
 
 Config (env or `CONFIG_JSON`):
 - `TIME_CAPSULE_CHANNEL_ID` (optional) — channel revealed capsules get posted to.
