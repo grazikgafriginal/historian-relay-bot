@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 import datetime
 import logging
 import random
@@ -10,17 +9,14 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
+from .cake import CakeView
+
 log = logging.getLogger("historian_relay.anniversary")
 
-CAKE_CANDLE_COUNT = 1  # Solo test. Set to 5 for the celebration.
 MAX_PENDING_CAPSULES_PER_USER = 3
 MAX_CAPSULE_MESSAGE_LENGTH = 1000
 MIN_CAPSULE_YEARS = 1
 MAX_CAPSULE_YEARS = 10
-OLDTIMERS_LIMIT = 10
-
-# Renders member mentions as text without actually pinging them.
-_SAFE_MENTIONS = discord.AllowedMentions(users=False, roles=False, everyone=False)
 
 # (duration in days, label) — a pool of historical spans to compare the
 # server's age against on /anniversary. A handful of the closest matches are
@@ -114,55 +110,6 @@ def _random_historical_span(target_days: int) -> str:
     return label
 
 
-class CakeView(discord.ui.View):
-    def __init__(self) -> None:
-        super().__init__(timeout=3600)
-        self.participants: list[int] = []
-        self.lock = asyncio.Lock()
-        self.message: discord.PartialMessage | None = None
-
-    def cake_text(self, participants: list[int]) -> str:
-        candles_left = CAKE_CANDLE_COUNT - len(participants)
-        if candles_left:
-            candles = "🕯️" * candles_left
-            instructions = (
-                "One candle, one wish!"
-                if CAKE_CANDLE_COUNT == 1
-                else f"{CAKE_CANDLE_COUNT} people, one candle each. Make a wish!"
-            )
-            return f"## 🎂 5th Anniversary Cake\n{candles}\n{instructions}"
-        names = ", ".join(f"<@{user_id}>" for user_id in participants)
-        return f"## 🎉 Happy 5 years!\nThanks for helping make a wish, {names}!"
-
-    @discord.ui.button(label="Blow out a candle", emoji="🕯️", style=discord.ButtonStyle.primary)
-    async def blow_out(self, interaction: discord.Interaction, button: discord.ui.Button):
-        await interaction.response.defer()
-        async with self.lock:
-            if len(self.participants) == CAKE_CANDLE_COUNT or self.is_finished():
-                return await interaction.followup.send("The cake is finished!", ephemeral=True)
-            user_id = interaction.user.id
-            if user_id in self.participants:
-                return await interaction.followup.send("You already blew out a candle!", ephemeral=True)
-            participants = [*self.participants, user_id]
-            complete = len(participants) == CAKE_CANDLE_COUNT
-            await interaction.edit_original_response(
-                content=self.cake_text(participants),
-                view=None if complete else self,
-                allowed_mentions=discord.AllowedMentions.none(),
-            )
-            self.participants = participants
-            if complete:
-                self.stop()
-
-    async def on_timeout(self) -> None:
-        async with self.lock:
-            if self.message is not None and len(self.participants) < CAKE_CANDLE_COUNT:
-                try:
-                    await self.message.edit(content="🎂 The anniversary cake has closed.", view=None)
-                except discord.HTTPException:
-                    log.debug("Could not close the anniversary cake", exc_info=True)
-
-
 class AnniversaryCog(commands.Cog):
     """Standalone anniversary-themed features, independent of GuessYear:
 
@@ -172,8 +119,6 @@ class AnniversaryCog(commands.Cog):
       revealed N years later (the prefix form always seals for 1 year).
     - /tenure (+ !tenure): how long you've been a member relative to the
       server's whole history, plus a tenure nickname (no role involved).
-    - /oldtimers (+ !oldtimers): leaderboard of the longest-serving members
-      still in the server.
     """
 
     def __init__(self, bot: commands.Bot):
@@ -224,7 +169,7 @@ class AnniversaryCog(commands.Cog):
     @app_commands.guild_only()
     async def cake(self, interaction: discord.Interaction) -> None:
         view = CakeView()
-        await interaction.response.send_message(view.cake_text([]), view=view)
+        await interaction.response.send_message(**view.initial_message())
         message = await interaction.original_response()
         view.message = discord.PartialMessage(channel=message.channel, id=message.id)
 
@@ -234,7 +179,7 @@ class AnniversaryCog(commands.Cog):
             return
 
         view = CakeView()
-        view.message = await ctx.send(view.cake_text([]), view=view)
+        view.message = await ctx.send(**view.initial_message())
 
     @app_commands.command(name="anniversary", description="Celebrate how long this server has been running.")
     async def anniversary_slash(self, interaction: discord.Interaction):
@@ -392,47 +337,6 @@ class AnniversaryCog(commands.Cog):
             return await ctx.send("Couldn't figure out when you joined.")
 
         await ctx.send(embed=self._build_tenure_embed(ctx.guild, ctx.author))
-
-    # --------------------------
-    # /oldtimers
-    # --------------------------
-
-    def _build_oldtimers_embed(self, guild: discord.Guild) -> discord.Embed:
-        now = discord.utils.utcnow()
-        members = [m for m in guild.members if not m.bot and m.joined_at is not None]
-        members.sort(key=lambda m: m.joined_at)
-        top = members[:OLDTIMERS_LIMIT]
-
-        embed = discord.Embed(
-            title="🏺 Old Timers",
-            description=f"The {len(top)} longest-serving members still in **{guild.name}**.",
-            color=discord.Color.dark_gold(),
-        )
-        if not top:
-            embed.description = "No members to rank yet."
-            return embed
-
-        lines = []
-        for rank, member in enumerate(top, start=1):
-            tenure = now - member.joined_at
-            lines.append(f"**{rank}.** {member.mention} — {_humanize_age(tenure)}")
-        embed.add_field(name="Ranking", value="\n".join(lines), inline=False)
-        return embed
-
-    @app_commands.command(name="oldtimers", description=f"See the {OLDTIMERS_LIMIT} longest-serving members still here.")
-    async def oldtimers_slash(self, interaction: discord.Interaction):
-        if not interaction.guild:
-            return await interaction.response.send_message("Server only.", ephemeral=True)
-        await interaction.response.send_message(
-            embed=self._build_oldtimers_embed(interaction.guild),
-            allowed_mentions=_SAFE_MENTIONS,
-        )
-
-    @commands.command(name="oldtimers")
-    async def oldtimers_text_cmd(self, ctx: commands.Context):
-        if not ctx.guild:
-            return
-        await ctx.send(embed=self._build_oldtimers_embed(ctx.guild), allowed_mentions=_SAFE_MENTIONS)
 
 
 async def setup(bot: commands.Bot):
