@@ -112,7 +112,8 @@ class AnniversaryCog(commands.Cog):
     """Three standalone anniversary-themed features, independent of GuessYear:
 
     - /anniversary (+ !anniversary): a server-age celebration card.
-    - /timecapsule: seal a message that gets publicly revealed N years later.
+    - /timecapsule (+ !timecapsule): seal a message that gets publicly
+      revealed N years later (the prefix form always seals for 1 year).
     - /tenure (+ !tenure): how long you've been a member relative to the
       server's whole history, plus a tenure nickname (no role involved).
     """
@@ -177,6 +178,36 @@ class AnniversaryCog(commands.Cog):
     # /timecapsule
     # --------------------------
 
+    async def _seal_capsule(self, *, guild_id: int, user_id: int, message: str, years: int) -> str:
+        """Validates and stores a capsule. Returns the reply text either way."""
+        if not self.bot.cfg.TIME_CAPSULE_CHANNEL_ID:
+            return "The time capsule isn't set up on this server yet."
+
+        message = message.strip()
+        if not message:
+            return "Your message can't be empty."
+        if len(message) > MAX_CAPSULE_MESSAGE_LENGTH:
+            return f"Your message must be {MAX_CAPSULE_MESSAGE_LENGTH} characters or fewer."
+        if not (MIN_CAPSULE_YEARS <= years <= MAX_CAPSULE_YEARS):
+            return f"Years must be between {MIN_CAPSULE_YEARS} and {MAX_CAPSULE_YEARS}."
+
+        pending = await self.bot.db.time_capsule_count_pending(guild_id, user_id)
+        if pending >= MAX_PENDING_CAPSULES_PER_USER:
+            return (
+                f"You already have {pending} sealed capsule(s) waiting — the limit is "
+                f"{MAX_PENDING_CAPSULES_PER_USER} at a time."
+            )
+
+        now = discord.utils.utcnow()
+        unlock_at = now + datetime.timedelta(days=years * 365)
+        await self.bot.db.time_capsule_create(
+            guild_id=guild_id,
+            user_id=user_id,
+            message=message,
+            unlock_at=int(unlock_at.timestamp()),
+        )
+        return f"🔒 Sealed! This will be revealed on {discord.utils.format_dt(unlock_at, style='D')}."
+
     @app_commands.command(name="timecapsule", description="Seal a message to be publicly revealed years from now.")
     @app_commands.describe(
         message=f"Your message (max {MAX_CAPSULE_MESSAGE_LENGTH} characters)",
@@ -186,46 +217,23 @@ class AnniversaryCog(commands.Cog):
         if not interaction.guild:
             return await interaction.response.send_message("Server only.", ephemeral=True)
 
-        if not self.bot.cfg.TIME_CAPSULE_CHANNEL_ID:
-            return await interaction.response.send_message(
-                "The time capsule isn't set up on this server yet.", ephemeral=True
-            )
-
-        message = message.strip()
-        if not message:
-            return await interaction.response.send_message("Your message can't be empty.", ephemeral=True)
-        if len(message) > MAX_CAPSULE_MESSAGE_LENGTH:
-            return await interaction.response.send_message(
-                f"Your message must be {MAX_CAPSULE_MESSAGE_LENGTH} characters or fewer.", ephemeral=True
-            )
-
-        years = years if years is not None else 1
-        if not (MIN_CAPSULE_YEARS <= years <= MAX_CAPSULE_YEARS):
-            return await interaction.response.send_message(
-                f"Years must be between {MIN_CAPSULE_YEARS} and {MAX_CAPSULE_YEARS}.", ephemeral=True
-            )
-
-        pending = await self.bot.db.time_capsule_count_pending(interaction.guild_id, interaction.user.id)
-        if pending >= MAX_PENDING_CAPSULES_PER_USER:
-            return await interaction.response.send_message(
-                f"You already have {pending} sealed capsule(s) waiting — the limit is "
-                f"{MAX_PENDING_CAPSULES_PER_USER} at a time.",
-                ephemeral=True,
-            )
-
-        now = discord.utils.utcnow()
-        unlock_at = now + datetime.timedelta(days=years * 365)
-        await self.bot.db.time_capsule_create(
+        reply = await self._seal_capsule(
             guild_id=interaction.guild_id,
             user_id=interaction.user.id,
             message=message,
-            unlock_at=int(unlock_at.timestamp()),
+            years=years if years is not None else 1,
         )
+        await interaction.response.send_message(reply, ephemeral=True)
 
-        await interaction.response.send_message(
-            f"🔒 Sealed! This will be revealed on {discord.utils.format_dt(unlock_at, style='D')}.",
-            ephemeral=True,
-        )
+    @commands.command(name="timecapsule")
+    async def timecapsule_text_cmd(self, ctx: commands.Context, *, message: str = ""):
+        if not ctx.guild:
+            return
+        if not message.strip():
+            return await ctx.send("Usage: `!timecapsule <your message>` — revealed here in 1 year.")
+
+        reply = await self._seal_capsule(guild_id=ctx.guild.id, user_id=ctx.author.id, message=message, years=1)
+        await ctx.send(reply)
 
     @tasks.loop(minutes=30)
     async def _reveal_loop(self) -> None:

@@ -229,10 +229,10 @@ Three standalone, GuessYear-independent features:
   existed (computed from Discord's own server-creation date, so it stays accurate every year,
   not just once), current member count, and a random fun fact comparing the server's age to a
   real historical span of similar length (e.g. "That's about as long as World War I lasted").
-- **`/timecapsule message:<text> years:<1-10, default 1>`** — seals a message that's publicly
-  revealed in `TIME_CAPSULE_CHANNEL_ID` once the chosen number of years has passed. Capped at
-  3 pending capsules per user. Inert (replies that it isn't set up) until
-  `TIME_CAPSULE_CHANNEL_ID` is configured.
+- **`/timecapsule message:<text> years:<1-10, default 1>`** (or **`!timecapsule <text>`**, always
+  1 year) — seals a message that's publicly revealed in `TIME_CAPSULE_CHANNEL_ID` once the chosen
+  number of years has passed. Capped at 3 pending capsules per user. Inert (replies that it isn't
+  set up) until `TIME_CAPSULE_CHANNEL_ID` is configured.
 - **`/tenure`** (+ `!tenure`) — shows how long the caller has been a member relative to the
   server's entire history (e.g. "that's 42% of this server's entire history"), plus a tenure
   nickname from "Fresh Meat 🐣" (under a month) up to "Old AF 💀" (4+ years). No role involved.
