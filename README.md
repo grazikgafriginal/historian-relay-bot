@@ -223,7 +223,7 @@ SQLite (`DATABASE_PATH`) needs to live on a **mounted volume** — without one, 
 every pending/approved submission) is lost on every redeploy.
 
 ## Anniversary features
-Three standalone, GuessYear-independent features:
+Standalone, GuessYear-independent features:
 
 - **`/anniversary`** (+ `!anniversary`) — a celebration card showing how long the server has
   existed (computed from Discord's own server-creation date, so it stays accurate every year,
@@ -236,6 +236,8 @@ Three standalone, GuessYear-independent features:
 - **`/tenure`** (+ `!tenure`) — shows how long the caller has been a member relative to the
   server's entire history (e.g. "that's 42% of this server's entire history"), plus a tenure
   nickname from "Fresh Meat 🐣" (under a month) up to "Old AF 💀" (4+ years). No role involved.
+- **`/oldtimers`** (+ `!oldtimers`) — a leaderboard of the 10 longest-serving members still in
+  the server, ranked by join date. Mentions render as text; nobody actually gets pinged.
 
 Config (env or `CONFIG_JSON`):
 - `TIME_CAPSULE_CHANNEL_ID` (optional) — channel revealed capsules get posted to.
