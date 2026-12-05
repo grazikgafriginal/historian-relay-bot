@@ -162,7 +162,7 @@ class CakeView(discord.ui.View):
 class AnniversaryCog(commands.Cog):
     """Standalone anniversary-themed features, independent of GuessYear:
 
-    - /cake: an interactive anniversary cake.
+    - /cake (+ !cake): an interactive anniversary cake.
     - /anniversary (+ !anniversary): a server-age celebration card.
     - /timecapsule (+ !timecapsule): seal a message that gets publicly
       revealed N years later (the prefix form always seals for 1 year).
@@ -221,6 +221,14 @@ class AnniversaryCog(commands.Cog):
         await interaction.response.send_message(view.cake_text([]), view=view)
         message = await interaction.original_response()
         view.message = discord.PartialMessage(channel=message.channel, id=message.id)
+
+    @commands.command(name="cake")
+    async def cake_text_cmd(self, ctx: commands.Context) -> None:
+        if not ctx.guild:
+            return
+
+        view = CakeView()
+        view.message = await ctx.send(view.cake_text([]), view=view)
 
     @app_commands.command(name="anniversary", description="Celebrate how long this server has been running.")
     async def anniversary_slash(self, interaction: discord.Interaction):
