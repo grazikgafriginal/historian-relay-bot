@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import datetime
 import logging
+import random
 from typing import Optional
 
 import discord
@@ -16,27 +17,37 @@ MAX_CAPSULE_MESSAGE_LENGTH = 1000
 MIN_CAPSULE_YEARS = 1
 MAX_CAPSULE_YEARS = 10
 
-# (duration in days, label) — used to find the historical span closest in
-# length to how long the server has existed, for a fun comparison on /anniversary.
+# (duration in days, label) — a pool of historical spans to compare the
+# server's age against on /anniversary. A handful of the closest matches are
+# picked at random each time so the fun fact varies between calls.
 HISTORICAL_SPANS: list[tuple[int, str]] = [
+    (7, "the Six-Day War"),
     (13, "the Cuban Missile Crisis"),
+    (63, "the Warsaw Uprising"),
+    (78, "NATO's Kosovo air campaign"),
     (100, "the Hundred Days Offensive that helped end World War I"),
     (111, "Napoleon's Hundred Days before Waterloo"),
+    (127, "the Siege of Mafeking"),
     (300, "Napoleon's exile on Elba"),
     (318, "the Reign of Terror"),
     (326, "the reign of King Edward VIII"),
     (334, "the Berlin Airlift"),
+    (584, "the Paris Commune and its aftermath"),
     (793, "the construction of the Eiffel Tower"),
     (872, "the Siege of Leningrad"),
+    (1000, "the Siege of Troy, as later historians estimated it"),
     (1095, "the Korean War"),
     (1095, "the Spanish Civil War"),
     (1095, "NASA's Apollo program moon landings (Apollo 11 through 17)"),
+    (1278, "the Bronze Age Collapse's fastest phase, by some estimates"),
     (1461, "World War I"),
     (1461, "the American Civil War"),
     (1461, "the Manhattan Project"),
+    (1826, "the First Barbary War"),
     (2192, "World War II"),
     (2556, "the California Gold Rush"),
     (2922, "Julius Caesar's conquest of Gaul"),
+    (3287, "the Napoleonic Wars' final decade"),
     (3653, "the French Revolution"),
     (3653, "the Trojan War, by Homer's telling"),
     (3653, "China's Cultural Revolution"),
@@ -44,12 +55,19 @@ HISTORICAL_SPANS: list[tuple[int, str]] = [
     (4383, "Christopher Columbus's four voyages to the Americas"),
     (4747, "Prohibition in the United States"),
     (5114, "the Weimar Republic"),
+    (5479, "the Viking raid era's opening phase (Lindisfarne to the first Danelaw settlements)"),
     (6209, "the Second Punic War between Rome and Carthage"),
     (7305, "the construction of the Great Pyramid of Giza"),
+    (8030, "the Reconquista's final push (fall of Córdoba to the fall of Granada)"),
     (9861, "the Peloponnesian War"),
     (10957, "the Thirty Years' War"),
+    (12775, "the Crusader states' hold on Jerusalem (First Crusade to Saladin's capture of the city)"),
+    (16071, "the Roman Republic's existence after the fall of the Decemvirate, by some reckonings"),
     (42367, "the Hundred Years' War"),
 ]
+
+# How many of the closest-matching spans to randomly choose between.
+HISTORICAL_SPAN_CANDIDATES = 8
 
 
 def _humanize_age(delta: datetime.timedelta) -> str:
@@ -61,8 +79,10 @@ def _humanize_age(delta: datetime.timedelta) -> str:
     return " and ".join(parts)
 
 
-def _closest_historical_span(target_days: int) -> str:
-    _, label = min(HISTORICAL_SPANS, key=lambda item: abs(item[0] - target_days))
+def _random_historical_span(target_days: int) -> str:
+    ranked = sorted(HISTORICAL_SPANS, key=lambda item: abs(item[0] - target_days))
+    candidates = ranked[:HISTORICAL_SPAN_CANDIDATES]
+    _, label = random.choice(candidates)
     return label
 
 
@@ -115,7 +135,7 @@ class AnniversaryCog(commands.Cog):
             if role:
                 embed.add_field(name="Founding Members Still Here", value=str(len(role.members)), inline=True)
 
-        fun_fact_label = _closest_historical_span(age.days)
+        fun_fact_label = _random_historical_span(age.days)
         embed.add_field(
             name="Fun Fact",
             value=f"That's about as long as **{fun_fact_label}** lasted.",
