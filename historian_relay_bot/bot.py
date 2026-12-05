@@ -106,6 +106,7 @@ class HistorianRelayBot(commands.Bot):
         await self.load_extension("historian_relay_bot.cogs.moderation")
         await self.load_extension("historian_relay_bot.cogs.suggest")
         await self.load_extension("historian_relay_bot.cogs.eightball")
+        await self.load_extension("historian_relay_bot.cogs.anniversary")
 
         # Gated by ASKHIST_MENTION_ENABLED: when off, none of this cog's behavior
         # runs — no automatic @mention forwarding, no moderator context-menu

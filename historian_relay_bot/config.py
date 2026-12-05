@@ -211,6 +211,13 @@ class BotConfig:
     # for the full list of era codes). "CODE:threadid,CODE:threadid,...".
     ERA_THREAD_IDS: Dict[str, int] = field(default_factory=dict)
 
+    # --------------------
+    # Anniversary features: /anniversary card, /timecapsule, /founder badge
+    # --------------------
+    TIME_CAPSULE_CHANNEL_ID: Optional[int] = None  # unset = feature inert
+    FOUNDER_ROLE_ID: Optional[int] = None  # unset = /founder and /founder_scan reply that it's not configured
+    FOUNDER_CUTOFF_DAYS: int = 90  # joined within this many days of server creation counts as a "Founder"
+
 
 def load_config() -> BotConfig:
     """
@@ -309,4 +316,8 @@ def load_config() -> BotConfig:
         ALLOWED_EXTENSIONS=_get_csv_strs("ALLOWED_EXTENSIONS", list(data.get("ALLOWED_EXTENSIONS", ["pdf", "epub"]) or ["pdf", "epub"])),
         SOURCE_TOPIC_PREFIX=str(env_or_json("SOURCE_TOPIC_PREFIX", data.get("SOURCE_TOPIC_PREFIX", "WW2-"))),
         ERA_THREAD_IDS=era_thread_ids,
+
+        TIME_CAPSULE_CHANNEL_ID=_get_optional_int("TIME_CAPSULE_CHANNEL_ID") or (int(data["TIME_CAPSULE_CHANNEL_ID"]) if data.get("TIME_CAPSULE_CHANNEL_ID") else None),
+        FOUNDER_ROLE_ID=_get_optional_int("FOUNDER_ROLE_ID") or (int(data["FOUNDER_ROLE_ID"]) if data.get("FOUNDER_ROLE_ID") else None),
+        FOUNDER_CUTOFF_DAYS=_get_int("FOUNDER_CUTOFF_DAYS", int(data.get("FOUNDER_CUTOFF_DAYS", 90))),
     )

@@ -296,3 +296,23 @@ CREATE TABLE IF NOT EXISTS source_submissions (
 CREATE INDEX IF NOT EXISTS idx_source_submissions_guild_status ON source_submissions(guild_id, status);
 CREATE INDEX IF NOT EXISTS idx_source_submissions_user_status ON source_submissions(guild_id, user_id, status);
 CREATE INDEX IF NOT EXISTS idx_source_submissions_review_msg ON source_submissions(guild_id, review_message_id);
+
+-- -------------------------
+-- Time capsule (/timecapsule)
+-- -------------------------
+
+CREATE TABLE IF NOT EXISTS time_capsule_entries (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  message TEXT NOT NULL,
+
+  created_at INTEGER NOT NULL,
+  unlock_at INTEGER NOT NULL,
+
+  revealed INTEGER NOT NULL DEFAULT 0,
+  revealed_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_time_capsule_due ON time_capsule_entries(guild_id, revealed, unlock_at);

@@ -1944,3 +1944,45 @@ class Database:
         )
         await self._conn.commit()
         return cur.rowcount or 0
+
+    # --------------------------
+    # Time capsule (/timecapsule)
+    # --------------------------
+
+    async def time_capsule_create(self, *, guild_id: int, user_id: int, message: str, unlock_at: int) -> int:
+        ts = now_ts()
+        async with self._lock:
+            cur = await self._conn.execute(
+                """
+                INSERT INTO time_capsule_entries(guild_id, user_id, message, created_at, unlock_at)
+                VALUES (?, ?, ?, ?, ?)
+                """,
+                (str(guild_id), str(user_id), message, ts, int(unlock_at)),
+            )
+            await self._conn.commit()
+            return int(cur.lastrowid)
+
+    async def time_capsule_due(self, guild_id: int, now: int) -> list[aiosqlite.Row]:
+        """Unrevealed entries whose unlock_at has passed."""
+        return await self.fetchall(
+            "SELECT * FROM time_capsule_entries WHERE guild_id=? AND revealed=0 AND unlock_at<=? ORDER BY created_at ASC",
+            (str(guild_id), int(now)),
+        )
+
+    async def time_capsule_mark_revealed(self, entry_ids: list[int]) -> None:
+        if not entry_ids:
+            return
+        ts = now_ts()
+        placeholders = ",".join("?" for _ in entry_ids)
+        await self.execute(
+            f"UPDATE time_capsule_entries SET revealed=1, revealed_at=? WHERE id IN ({placeholders})",
+            (ts, *entry_ids),
+        )
+        await self.commit()
+
+    async def time_capsule_count_pending(self, guild_id: int, user_id: int) -> int:
+        row = await self.fetchone(
+            "SELECT COUNT(*) FROM time_capsule_entries WHERE guild_id=? AND user_id=? AND revealed=0",
+            (str(guild_id), str(user_id)),
+        )
+        return int(row[0]) if row else 0

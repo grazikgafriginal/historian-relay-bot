@@ -221,3 +221,26 @@ Send Messages, Send Messages in Threads, Attach Files, Embed Links.
 ### Railway deployment note
 SQLite (`DATABASE_PATH`) needs to live on a **mounted volume** — without one, the database (and
 every pending/approved submission) is lost on every redeploy.
+
+## Anniversary features
+Three standalone, GuessYear-independent features:
+
+- **`/anniversary`** (+ `!anniversary`) — a celebration card showing how long the server has
+  existed (computed from Discord's own server-creation date, so it stays accurate every year,
+  not just once), current member count, and (if `FOUNDER_ROLE_ID` is set) how many founding
+  members are still around.
+- **`/timecapsule message:<text> years:<1-10, default 1>`** — seals a message that's publicly
+  revealed in `TIME_CAPSULE_CHANNEL_ID` once the chosen number of years has passed. Capped at
+  3 pending capsules per user. Inert (replies that it isn't set up) until
+  `TIME_CAPSULE_CHANNEL_ID` is configured.
+- **`/founder`** — any member can check whether they joined within `FOUNDER_CUTOFF_DAYS` of the
+  server's creation date and, if so, is automatically granted `FOUNDER_ROLE_ID` as a permanent
+  badge. **`/founder_scan`** (mods only) bulk-grants it to every eligible member at once — the
+  practical way to roll this out to existing members, since `/founder` only checks the person
+  running it.
+
+Config (env or `CONFIG_JSON`):
+- `TIME_CAPSULE_CHANNEL_ID` (optional) — channel revealed capsules get posted to.
+- `FOUNDER_ROLE_ID` (optional) — the Discord role granted as the Founder badge.
+- `FOUNDER_CUTOFF_DAYS` (default `90`) — how many days after server creation still counts as
+  "founding."
