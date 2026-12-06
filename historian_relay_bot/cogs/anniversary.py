@@ -166,6 +166,17 @@ class AnniversaryCog(commands.Cog):
             inline=False,
         )
 
+        embed.add_field(
+            name="Celebrate With",
+            value=(
+                "🎂 `/cake` — blow out candles together\n"
+                "📬 `/timecapsule` — seal a message for the future\n"
+                "🕰️ `/tenure` — see how long you've been here\n"
+                "🏺 `/oldtimers` — the longest-serving members leaderboard"
+            ),
+            inline=False,
+        )
+
         embed.set_footer(text="Here's to many more years of history.")
         if guild.icon:
             embed.set_thumbnail(url=guild.icon.url)
