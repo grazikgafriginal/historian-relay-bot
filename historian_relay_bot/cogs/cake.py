@@ -12,7 +12,7 @@ import discord
 from .cake_art import cake_attachment
 
 log = logging.getLogger("historian_relay.anniversary")
-CAKE_CANDLE_COUNT = 1  # Solo test. Set to 5 for the celebration.
+CAKE_CANDLE_COUNT = 5
 WISH_SECONDS = 15
 _COUNTDOWN_REFRESH_SECONDS = 5
 _ALLOWED_MENTIONS = discord.AllowedMentions.none()
