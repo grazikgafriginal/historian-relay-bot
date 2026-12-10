@@ -2,6 +2,7 @@
 is shown, so a failed message can never cost or earn anyone candy. Rules and odds live in utils/candy_games.py."""
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Literal, Optional
 
@@ -13,12 +14,13 @@ from historian_relay_bot.utils import candy_games as rules
 from historian_relay_bot.utils.candy_text import need_more
 
 from .candy import _BLUE, _GOLD, _GREEN, _RED, _section
-from .candy_games_art import dice_attachment, wheel_attachment
+from .candy_games_art import _wheel_gif, dice_attachment, spin_duration_s, wheel_attachment
 
 log = logging.getLogger(__name__)
 
 MIN_BET = 10
 MAX_BET = 100_000
+WHEEL_REVEAL_S: Optional[float] = None  # seconds to wait for the animation; None = its real length (tests set 0)
 
 
 class CandyGamesCog(commands.Cog):
@@ -128,8 +130,39 @@ class CandyGamesCog(commands.Cog):
             colour, line = _RED, f"**{label}**: you get **{payout:,}** back and lose **{bet - payout:,}** candy."
         else:
             colour, line = _RED, f"**{label}**: you lose **{bet:,}** candy."
-        embed = discord.Embed(title="Prize wheel", description=f"{ctx.author.mention} spins for **{bet:,}** candy\n{line}", colour=colour)
-        await self._finish(ctx, candy, embed, wheel_attachment(index), balance, await self._goals(candy, ctx))
+        spins = f"{ctx.author.mention} spins for **{bet:,}** candy"
+        final = discord.Embed(title="Prize wheel", description=f"{spins}\n{line}", colour=colour)
+
+        # The game is already settled. The picture is an animated GIF that spins and stops on the result, so the message first
+        # goes out without the result (otherwise the text would give it away) and is edited once the wheel has stopped.
+        art = await self._wheel_art(index)
+        if art.filename != "wheel.gif":      # no animation available: just show the result straight away
+            await self._finish(ctx, candy, final, art, balance, await self._goals(candy, ctx))
+            return
+        pending = discord.Embed(title="Prize wheel", description=f"{spins}\nThe wheel is spinning…", colour=_BLUE)
+        pending.set_image(url="attachment://wheel.gif")
+        message = await ctx.send(embed=pending, file=art)
+        won_goals = await self._goals(candy, ctx)
+        await asyncio.sleep(WHEEL_REVEAL_S if WHEEL_REVEAL_S is not None else spin_duration_s() + 0.4)
+        if won_goals:
+            _section(final, "Goal complete!", "\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won_goals))
+        final.set_footer(text=f"Balance: {balance:,} candy")
+        final.set_image(url="attachment://wheel.gif")
+        try:
+            await message.edit(embed=final)
+        except (discord.HTTPException, AttributeError):
+            log.warning("Could not reveal the wheel result by editing; sending it as a new message", exc_info=True)
+            await ctx.send(embed=final)
+
+    async def _wheel_art(self, index: int) -> discord.File:
+        """The spinning GIF, built off the event loop (encoding takes a few tenths of a second, then it is cached per slice).
+        Falls back to the still picture if the animation can't be made."""
+        try:
+            await asyncio.to_thread(_wheel_gif, index)
+            return wheel_attachment(index)
+        except Exception:
+            log.exception("Could not build the wheel animation")
+            return wheel_attachment(index, animated=False)
 
 
 async def setup(bot):

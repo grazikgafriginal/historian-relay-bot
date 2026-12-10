@@ -92,9 +92,16 @@ class Ctx:
         self.__dict__.update(base.__dict__)
         self.author = types.SimpleNamespace(**{**base.author.__dict__, "mention": f"<@{base.author.id}>"})
         self.sent = []
+        self.edits = []
 
         async def send(content=None, **kw):
             self.sent.append((content, kw))
+            outer = self
+
+            class Message:
+                async def edit(self, **kw):
+                    outer.edits.append(kw)
+            return Message()
         self.send = send
 
 
@@ -109,7 +116,13 @@ def games(cog_ctx, spin=None):
 
 
 def embed_of(c):
-    return c.sent[-1][1]["embed"]
+    """The embed the player ends up looking at: the last edit if the message was edited (the wheel reveal), else the last send."""
+    return c.edits[-1]["embed"] if c.edits else c.sent[-1][1]["embed"]
+
+
+@pytest.fixture(autouse=True)
+def no_waiting(monkeypatch):
+    monkeypatch.setattr(candy_games, "WHEEL_REVEAL_S", 0)
 
 
 def test_dice_pays_exactly_and_shows_the_chips_and_the_die():
@@ -148,7 +161,7 @@ def test_dice_refuses_impossible_bets_without_taking_anything():
     scenario(body)
 
 
-def test_wheel_pays_the_slice_it_lands_on():
+def test_wheel_pays_the_slice_it_lands_on_and_only_reveals_it_after_the_spin():
     async def body(db):
         for slice_value, want_profit, word in ((Fraction(10), 900, "win"), (Fraction(0), -100, "lose"),
                                                (Fraction(1, 2), -50, "lose"), (Fraction(1), 0, "back")):
@@ -158,11 +171,26 @@ def test_wheel_pays_the_slice_it_lands_on():
             await db.commit()
             g, c = games(base, spin=rules.WHEEL.index(slice_value))
             await g.wheel.callback(g, c, 100)
-            row = await db.candy_get(G, 1)
+            assert int((await db.candy_get(G, 1))["candy"]) == 3000 + want_profit       # exact: no goal is reachable from here
+            # first message: the spinning picture and no result, so the text can't spoil the animation...
+            first = c.sent[-1][1]["embed"]
+            assert "spinning" in first.description and rules.multiple_label(slice_value) not in first.description
+            assert first.footer.text is None and c.sent[-1][1]["file"].filename == "wheel.gif"
+            # ...then the same message is edited to show what it landed on
             e = embed_of(c)
-            assert int(row["candy"]) == 3000 + want_profit                    # exact: no goal is reachable from here
-            assert word in e.description and e.image.url == "attachment://wheel.png"
-            assert rules.multiple_label(slice_value) in e.description
+            assert word in e.description and rules.multiple_label(slice_value) in e.description
+            assert e.image.url == "attachment://wheel.gif" and e.footer.text.startswith("Balance: ")
+
+    scenario(body)
+
+
+def test_if_the_animation_cannot_be_built_the_result_is_shown_straight_away_with_a_still_picture(monkeypatch):
+    async def body(db):
+        monkeypatch.setattr(candy_games, "_wheel_gif", lambda i: (_ for _ in ()).throw(RuntimeError("no encoder")))
+        base = build(db)
+        g, c = games(base, spin=rules.WHEEL.index(Fraction(10)))
+        await g.wheel.callback(g, c, 100)
+        assert c.sent[-1][1]["file"].filename == "wheel.png" and "10x" in embed_of(c).description and not c.edits
 
     scenario(body)
 
@@ -220,5 +248,25 @@ def test_pictures_render_for_every_state():
         f = candy_games_art.dice_attachment(9, rules.winning_faces("over", 6), "OVER 6 · pays 2x", banner)
         assert f.fp.read(8) == b"\x89PNG\r\n\x1a\n" and "rolled 9" in f.description
     for i in range(len(rules.WHEEL)):
-        f = candy_games_art.wheel_attachment(i)
-        assert f.fp.read(8) == b"\x89PNG\r\n\x1a\n" and rules.multiple_label(rules.WHEEL[i]) in f.description
+        still = candy_games_art.wheel_attachment(i, animated=False)
+        assert still.fp.read(8) == b"\x89PNG\r\n\x1a\n" and rules.multiple_label(rules.WHEEL[i]) in still.description
+
+
+def test_the_wheel_animation_spins_down_and_stops_exactly_on_the_result():
+    from PIL import Image
+
+    frames = candy_games_art.spin_frames()
+    offsets = [o for o, _ in frames]
+    assert offsets[-1] == 0 and offsets == sorted(offsets, reverse=True)               # always slowing down, ends on the slice
+    jumps = [a - b for a, b in zip(offsets, offsets[1:])]
+    assert jumps == sorted(jumps, reverse=True)                                        # each step smaller than the last
+    delays = [d for _, d in frames[:-1]]
+    assert delays == sorted(delays) and 2 <= candy_games_art.spin_duration_s() <= 4
+    for index in (0, 8, 23):
+        gif = candy_games_art.wheel_attachment(index)
+        assert gif.filename == "wheel.gif" and rules.multiple_label(rules.WHEEL[index]) in gif.description
+        data = gif.fp.read()
+        assert data[:6] == b"GIF89a" and len(data) < 1_000_000                         # far below Discord's upload limit
+        import io
+        img = Image.open(io.BytesIO(data))
+        assert img.n_frames == len(frames) and img.info.get("loop") is None            # plays once, then stays on the last frame

@@ -279,6 +279,11 @@ anything is shown (the same one-step guarantee as blackjack), and they obey the 
   numbers with the winning ones in green and the roll outlined.
 - **`/wheel <bet>`**, a prize wheel with 24 equal slices: 8 of 0x, 8 of 0.5x, 3 of 1x, 4 of 1.5x and one 10x. It returns **95.8%** on
   average (23/24), so it is a small candy sink and the 10x is a real event. Half a candy rounds down.
+  The picture is an **animated GIF**: the wheel spins fast, slows down and stops with the winning slice under the pointer (about
+  2.5 seconds). The message first goes out without the result, so the text doesn't spoil the spin, and is edited with the result
+  once the wheel has stopped. The game itself is paid the moment you spin. Each GIF takes about a quarter of a second of CPU to
+  build (in a background thread, so the bot never stalls) and is cached per slice, so it costs next to nothing on a small host;
+  if it can't be built, the still picture and result appear at once.
 
 Both count toward the "Feeling Lucky" goal, and `/candystats` shows how much they have taken or paid out.
 
