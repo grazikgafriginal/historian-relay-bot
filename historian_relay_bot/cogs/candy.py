@@ -68,6 +68,15 @@ WELCOME_TEXT = (
     "Each card ends with **What next?** · `/candy help` lists everything."
 )
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
+
+
+def _section(embed: discord.Embed, heading: str, body: str) -> None:
+    """Append a section to an embed's description under a markdown heading.
+
+    Field names render tiny and can't be resized; a `###` heading in the description is clearly larger, and with no
+    empty field-name rows the card reads as one block."""
+    embed.description = (f"{embed.description}\n\n" if embed.description else "") + f"### {heading}\n{body}"
+
 # Render <@id> mentions as names without pinging anyone.
 _SAFE_MENTIONS = discord.AllowedMentions.none()
 MAX_AMOUNT = 1_000_000_000
@@ -384,18 +393,14 @@ class CandyCog(commands.Cog):
         if colour != _RED and (g, u) not in self._welcomed:
             self._welcomed.add((g, u))
             if await self.bot.db.candy_mark_welcomed(g, u):  # true only the very first time, for new players
-                embed.add_field(name="Welcome to the candy event!", value=WELCOME_TEXT, inline=False)
+                _section(embed, "Welcome to the candy event!", WELCOME_TEXT)
         if won:
-            embed.add_field(
-                name="Goal complete!",
-                value="\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won),
-                inline=False,
-            )
+            _section(embed, "Goal complete!", "\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won))
         done = await self.bot.db.candy_goals_done(g, u)
-        embed.add_field(name="What next?", value=self._next_step(row, done, now_ts()), inline=False)
+        _section(embed, "What next?", self._next_step(row, done, now_ts()))
         hint = self._buy_hint(row) if detail else ""
         if hint:
-            embed.add_field(name="What to buy (✅ = you can afford it)", value=hint, inline=False)
+            _section(embed, "What to buy", hint)
         return embed
 
     async def _reply(
@@ -594,11 +599,7 @@ class CandyCog(commands.Cog):
                 lines.append(f"☐ {goal.name} · +{goal.reward:,}")
         embed = discord.Embed(title="Candy Goals", description="\n".join(lines).strip(), colour=_BLUE)
         if won:
-            embed.add_field(
-                name="Just completed!",
-                value="\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won),
-                inline=False,
-            )
+            _section(embed, "Just completed!", "\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won))
         embed.set_footer(text=f"{len(done)}/{len(GOALS)} complete • {earned:,} candy earned from goals")
         await ctx.send(embed=embed)
 
@@ -610,15 +611,15 @@ class CandyCog(commands.Cog):
         await self.bot.db.candy_mark_welcomed(ctx.guild.id, ctx.author.id)
         embed = discord.Embed(title="Candy event", colour=_BLUE)
         embed.description = (
-            "**New here? Start with these three:**\n"
+            "### New here? Start with these three\n"
             f"1. `work` every {WORK_COOLDOWN_S // 60} minutes\n"
             "2. `daily` once a day (a streak adds a bonus)\n"
             "3. `goals`: a bonus for every step\n"
             "Your `balance` card always ends with **What next?**"
         )
-        embed.add_field(
-            name="Earn",
-            value=(
+        _section(
+            embed, "Earn",
+            (
                 f"`work` · {WORK_RANGE[0]}-{WORK_RANGE[1]} × multiplier, every {WORK_COOLDOWN_S // 60} min\n"
                 f"`daily` · {DAILY_RANGE[0]}-{DAILY_RANGE[1]} × multiplier, every {DAILY_COOLDOWN_S // 3600}h "
                 f"(+{STREAK_BONUS_PCT}% per streak day, max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
@@ -626,29 +627,26 @@ class CandyCog(commands.Cog):
                 f"`upgrade` · +1 multiplier (max {MAX_MULTIPLIER})\n"
                 "Hourly gift drops: press the button first!"
             ),
-            inline=False,
         )
-        embed.add_field(name="Spend", value="`shop` · `buy <item>` · `inventory`", inline=False)
-        embed.add_field(
-            name="Gamble",
-            value=(
+        _section(embed, "Spend", "`shop` · `buy <item>` · `inv`")
+        _section(
+            embed, "Gamble",
+            (
                 f"`coinflip <amount>` · {COINFLIP_WIN_CHANCE:.0%} to double, 1 win in {JACKPOT_ODDS} is a {JACKPOT_MULT}x jackpot; "
                 f"a daily +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
                 f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
                 "`/bj <bet>` · play the dealer, blackjack pays 3:2\n"
                 "`/rps <bet> [@user]` · rock-paper-scissors duels"
             ),
-            inline=False,
         )
-        embed.add_field(
-            name="Mischief",
-            value=(
+        _section(
+            embed, "Mischief",
+            (
                 "`steal @user <amount>` · risky: about a fifth of their candy is a coin flip\n"
                 f"`shield <hours>` · blocks thieves, (workers + 1) × {SHIELD_COST_PER_WORKER_HOUR} per hour\n"
                 f"`pardon` · wipes your steal attempts, {PARDON_COST} candy\n"
                 "`pay @user <amount>` · send candy"
             ),
-            inline=False,
         )
         if getattr(self.bot.cfg, "CANDY_SHORTCUTS_ENABLED", True):
             embed.set_footer(text="Type them short: /work, !bal, !flip 100, !top · or in full: /work")
@@ -927,7 +925,7 @@ class CandyCog(commands.Cog):
         )
         panel = await self._blackjack_panel(ctx)
         if panel:
-            embed.add_field(name="Top blackjack players", value=panel, inline=False)
+            _section(embed, "Top blackjack players", panel)
         embed.set_footer(text=f"You have {row['candy']:,} candy • Buy with /buy <item>")
         await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
 
@@ -1223,16 +1221,15 @@ class CandyCog(commands.Cog):
             f"**{int(st['total']):,}** candy in circulation · average **{int(st['total']) // n:,}** · richest **{int(st['richest']):,}**\n"
             f"**{int(st['workers']):,}** workers hired · lottery pot **{pot:,}**"
         )
-        embed.add_field(
-            name="Gambling (what the bot has won, + means players lost)",
-            value=(
+        _section(
+            embed, "Gambling (+ means the bot won)",
+            (
                 f"Coinflip · {int(st['flips']):,} flips · {house(int(st['coinflip_net']))}\n"
                 f"Blackjack · {int(st['bj_hands']):,} hands · {house(int(st['blackjack_net']))}\n"
                 f"RPS · {int(st['rps_games']):,} matches · fees left the economy: {house(int(st['rps_net']))}"
             ),
-            inline=False,
         )
-        embed.add_field(name="Richest five", value="\n".join(self._board_rows("balance", top)) or "-", inline=False)
+        _section(embed, "Richest five", "\n".join(self._board_rows("balance", top)) or "-")
         embed.set_footer(text="Growing fast? Raise prices or lower rewards. Shrinking? Do the opposite.")
         await ctx.send(embed=embed, ephemeral=True, allowed_mentions=_SAFE_MENTIONS)
 

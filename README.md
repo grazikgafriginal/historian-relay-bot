@@ -298,6 +298,8 @@ The economy is meant to explain itself:
 - **A tidier card.** Everyday replies (`work`, `pay`, ...) are the title plus three short lines (balance, income and multiplier,
   streak and shield) with your avatar as a thumbnail, then "What next?". `/balance` (and a coinflip result) is the detailed
   card: it adds the lucky-flip line, a small trivia footer (gifts, steal attempts, times robbed) and the "What to buy" hint.
+- **Bigger section headings.** Sections on cards, help, stats and the shop panel are `###` headings inside the embed text (field names
+  can't be resized and look tiny), so "What next?", "What to buy" and the help sections stand out.
 - **Few emojis.** Cards and embeds use plain text. What is left is deliberate: the medals on leaderboards, ✅ for finished goals and
   affordable items, the rock/paper/scissors throws, and the claim button. The moderator log keeps its icons.
 - **Easier-to-scan layouts everywhere.** Leaderboards put the name and the number on one line with the small print under it;

@@ -47,7 +47,11 @@ async def play(db, uid, payouts):
 
 
 def panel(embed):
-    return next((f for f in embed.fields if f.name == "Top blackjack players"), None)
+    """The 'Top blackjack players' section of the shop embed (a `###` heading in the description), or None."""
+    import types
+    from test_candy_qol import sections
+    body = sections(embed).get("Top blackjack players")
+    return None if body is None else types.SimpleNamespace(value=body)
 
 
 def test_an_empty_board_invites_people_to_play():
@@ -76,7 +80,7 @@ def test_the_panel_shows_the_top_three_by_net_winnings_and_the_viewers_rank():
         assert "<@5>" not in value and "<@2>" not in value.split("You're")[0]   # only three are listed
         assert "You're **#5** of 5" in value
         assert "/top board:blackjack" in value
-        assert sent[0].fields[0].inline is False
+        assert sent[0].fields == []                                     # one block: no separate field rows
 
         cog, ctx, sent = shop_ctx(db, uid=4)     # the leader doesn't get a "your rank" line
         await cog.shop.callback(cog, ctx)

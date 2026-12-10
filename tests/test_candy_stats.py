@@ -24,9 +24,11 @@ def test_candystats_is_for_managers_only_and_reports_the_economy():
         assert "**2** players · **1** active" in desc                           # only player 1 worked in the last day
         assert f"**{5000 + 1000:,}** candy in circulation · average **3,000** · richest **5,000**" in desc
         assert "**4** workers" in desc
-        gambling = embed.fields[0].value
+        from test_candy_qol import sections
+        found = sections(embed)
+        gambling = found["Gambling (+ means the bot won)"]
         assert "7 flips · +300" in gambling and "3 hands · -150" in gambling   # the house won the flips, lost at blackjack
-        assert "<@1>" in embed.fields[1].value
+        assert "<@1>" in found["Richest five"]
 
     scenario(body)
 

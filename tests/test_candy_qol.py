@@ -49,12 +49,24 @@ def scenario(body):
     asyncio.run(runner())
 
 
+def sections(embed):
+    """The `### Heading` sections of an embed's description, as {heading: body}, in order."""
+    found, current = {}, None
+    for line in (embed.description or "").split("\n"):
+        if line.startswith("### "):
+            current = line[4:]
+            found[current] = []
+        elif current is not None:
+            found[current].append(line)
+    return {k: "\n".join(v).strip() for k, v in found.items()}
+
+
 def names(embed):
-    return [f.name for f in embed.fields]
+    return list(sections(embed))
 
 
 def field(embed, name):
-    return next(f.value for f in embed.fields if f.name == name)
+    return sections(embed)[name]
 
 
 # ---------------------------------------------------------------- wording
@@ -139,20 +151,20 @@ def test_the_new_card_layout_is_compact_and_puts_income_first():
         await cog.pay.callback(cog, ctx, member(9), 1)
         # an everyday reply (here /pay): three short lines, the avatar as a thumbnail, no footer
         embed = sent[0][0]
-        lines = embed.description.split("\n")
+        lines = embed.description.split("\n\n")[0].split("\n")   # the stat block, ahead of the ### sections
         # 1 paid away, plus the goal bonuses this reply settles first: Hired Help (+100) and Climbing the Ladder (+500)
         assert lines[0] == f"**{START - 1 + 100 + 500:,}** candy"
         assert lines[1] == f"**{4 * 2 * candy.WORKER_YIELD:,}**/hour · 4 worker(s) · **2x**"
         assert lines[2].startswith("Streak **0**") and "No shield" in lines[2] and len(lines) == 3
         assert embed.thumbnail.url == "http://x/a.png" and embed.footer.text is None
-        assert "What to buy (✅ = you can afford it)" not in names(embed)
+        assert "What to buy" not in names(embed)
 
         # /balance is the detailed card: adds the lucky-flip line, the trivia footer and the buy hint
         await cog.candy.callback(cog, ctx, None)
         full = sent[1][0]
         assert full.description.split("\n")[3].startswith("Lucky flip:")
         assert full.footer.text == "3 gifts claimed · 2 steal attempts · robbed 1×"
-        assert "What to buy (✅ = you can afford it)" in names(full)
+        assert "What to buy" in names(full)
 
         cog2, ctx2, sent2 = build(db, uid=2)
         await cog2.pay.callback(cog2, ctx2, member(9), 1)
@@ -264,7 +276,7 @@ def test_the_hint_is_shown_on_your_own_card_only():
         await db.candy_get(G, 1)
         await db.candy_get(G, 2)
         await cog.candy.callback(cog, ctx, None)
-        assert "What to buy (✅ = you can afford it)" in names(sent[0][0]) and "Next worker" in field(sent[0][0], "What to buy (✅ = you can afford it)")
+        assert "What to buy" in names(sent[0][0]) and "Next worker" in field(sent[0][0], "What to buy")
         await cog.candy.callback(cog, ctx, member(2))
         assert names(sent[1][0]) == []
 
