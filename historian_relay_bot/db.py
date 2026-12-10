@@ -2141,7 +2141,7 @@ class Database:
             return bonus, lucky
 
     async def candy_play(self, guild_id: int, user_id: int, *, stake: int, payout: int) -> Optional[int]:
-        """Settle one instant game (/dice, /wheel) in a single step: take `stake`, give back `payout`. Returns the new
+        """Settle one instant game (/wheel) in a single step: take `stake`, give back `payout`. Returns the new
         balance, or None (and changes nothing) if the player can't cover the stake. Because the check and the change are
         one conditional UPDATE, two games started at once can never spend the same candy twice."""
         await self.candy_ensure(guild_id, user_id)

@@ -22,6 +22,8 @@ from historian_relay_bot.db import (
 
 from historian_relay_bot.utils.candy_text import need_more
 
+from .candy_games_art import _coin_gif, coin_attachment, coin_duration_s
+
 log = logging.getLogger("historian_relay.candy")
 
 # --- Economy tuning (ported from the original candy event; see README) ---
@@ -61,6 +63,8 @@ FAILED_STEAL_FINE_MIN = 10
 DROP_RANGE = (1000, 5000)
 DROP_JITTER = 0.5  # each drop is delayed by up to this fraction of the interval, so nobody can set a clock by them
 LEADERBOARD_SIZE = 10
+FLIP_ANIMATION = True  # coinflip results arrive as a short coin-toss GIF first (tests turn it off)
+FLIP_REVEAL_S: Optional[float] = None  # how long to let it play before the result; None = the animation's length
 SHOP_BOARD_SIZE = 3  # players shown in the shop's blackjack panel
 
 WELCOME_TEXT = (
@@ -420,6 +424,7 @@ class CandyCog(commands.Cog):
         award: Optional[bool] = None,
         detail: bool = False,
         public: bool = False,
+        animation: Optional[str] = None,
     ):
         """Send `title` above a profile card (the caller's by default). Failures are ephemeral on slash.
 
@@ -434,7 +439,29 @@ class CandyCog(commands.Cog):
             won = await self._award_goals(ctx.guild.id, member.id)
         row = await self.bot.db.candy_get(ctx.guild.id, member.id)
         embed = await self._card(ctx, member, row, title, colour, won=won, detail=detail)
+        if animation and FLIP_ANIMATION and await self._play_coin(ctx, embed, animation):
+            return
         await ctx.send(embed=embed, ephemeral=(colour == _RED and not public))
+
+    async def _play_coin(self, ctx: commands.Context, result: discord.Embed, kind: str) -> bool:
+        """Show the coin toss, then replace it with the result card. The flip is already settled and paid before this runs, so
+        the animation is only presentation. False means "couldn't animate": the caller then just sends the result."""
+        try:
+            await asyncio.to_thread(_coin_gif, kind)            # encoding is CPU work: keep it off the event loop (cached after)
+            art = coin_attachment(kind)
+        except Exception:
+            log.exception("Could not build the coin animation")
+            return False
+        pending = discord.Embed(title="Flipping the coin…", description=ctx.author.display_name, colour=_BLUE)
+        pending.set_image(url="attachment://coin.gif")
+        message = await ctx.send(embed=pending, file=art)
+        await asyncio.sleep(FLIP_REVEAL_S if FLIP_REVEAL_S is not None else coin_duration_s() + 0.3)
+        try:
+            await message.edit(embed=result, attachments=[])   # the card replaces the toss, so the channel isn't left with a big picture
+        except (discord.HTTPException, AttributeError):
+            log.warning("Could not swap the coin toss for the result; sending it separately", exc_info=True)
+            await ctx.send(embed=result)
+        return True
 
     async def _award_goals(self, guild_id: int, user_id: int) -> list[Goal]:
         """Complete (and pay for) every goal the player has now reached. Returns the newly completed ones."""
@@ -644,7 +671,6 @@ class CandyCog(commands.Cog):
                 f"a daily +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
                 f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
                 "`/bj <bet>` · play the dealer, blackjack pays 7:4\n"
-                "`/dice <bet> <exact|over|under> <1-12>` · bet on a 12-sided die; rarer bets pay more (over 6 pays 2x, one number 12x)\n"
                 "`/wheel <bet>` · spin for 0x up to 10x your bet\n"
                 "`/rps <bet> [@user]` · rock-paper-scissors duels"
             ),
@@ -773,11 +799,11 @@ class CandyCog(commands.Cog):
         lucky_note = f" (incl. {bonus:,} lucky bonus)" if bonus else ""
         if jackpot:
             total = amount * JACKPOT_MULT + bonus
-            await self._reply(ctx, f"JACKPOT! You won {total:,} candy ({JACKPOT_MULT}x your bet)!{lucky_note}", _GOLD, detail=True)
+            await self._reply(ctx, f"JACKPOT! You won {total:,} candy ({JACKPOT_MULT}x your bet)!{lucky_note}", _GOLD, detail=True, animation="jackpot")
         elif won:
-            await self._reply(ctx, f"You won {amount + bonus:,} candy!{lucky_note}", _GREEN, detail=True)
+            await self._reply(ctx, f"You won {amount + bonus:,} candy!{lucky_note}", _GREEN, detail=True, animation="heads")
         else:
-            await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True, detail=True, public=True)  # losing still counts as a flip, and is an outcome everyone can see
+            await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True, detail=True, public=True, animation="tails")  # losing still counts as a flip, and is an outcome everyone can see
 
     @candy.command(name="ticket", description="Buy lottery tickets (25 candy each).")
     async def ticket(self, ctx: commands.Context, tickets: commands.Range[int, 1, 10_000]):
@@ -1239,7 +1265,7 @@ class CandyCog(commands.Cog):
                 f"Coinflip · {int(st['flips']):,} flips · {house(int(st['coinflip_net']))}\n"
                 f"Blackjack · {int(st['bj_hands']):,} hands · {house(int(st['blackjack_net']))}\n"
                 f"RPS · {int(st['rps_games']):,} matches · fees left the economy: {house(int(st['rps_net']))}\n"
-                f"Dice and wheel · {house(int(st['minigame_net']))}"
+                f"Wheel · {house(int(st['minigame_net']))}"
             ),
         )
         _section(embed, "Richest five", "\n".join(self._board_rows("balance", top)) or "-")

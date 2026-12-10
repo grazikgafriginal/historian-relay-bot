@@ -1,4 +1,4 @@
-"""Pictures for /dice and /wheel, drawn with Pillow shapes only (no fonts or image files to ship). Cached by state."""
+"""Pictures for /wheel and the /flip coin, drawn with Pillow shapes only (no fonts or image files to ship). Cached by state."""
 from __future__ import annotations
 
 import math
@@ -12,50 +12,10 @@ from PIL import Image, ImageDraw, ImageFont
 from historian_relay_bot.utils.candy_games import WHEEL, multiple_label
 
 _BG = "#1b2438"
-_PILL = {"WIN": ("#43a047", "#ffffff"), "LOSE": ("#c62828", "#ffffff"), "PUSH": ("#90a4ae", "#14202a")}
 
 
 def _font(size: int):
     return ImageFont.load_default(size=size)
-
-
-def _pill(d: ImageDraw.ImageDraw, cx: float, cy: float, text: str, fill: str, ink: str, size: int = 22) -> None:
-    f = _font(size)
-    w = d.textlength(text, font=f)
-    d.rounded_rectangle((cx - w / 2 - 14, cy - size * 0.8, cx + w / 2 + 14, cy + size * 0.8), radius=size, fill=fill)
-    d.text((cx, cy), text, font=f, fill=ink, anchor="mm")
-
-
-# ------------------------------------------------------------------------------------------------ dice
-
-
-@lru_cache(maxsize=512)
-def _dice_png(face: int, winning: tuple[int, ...], headline: str, banner: str) -> bytes:
-    """A row of twelve chips (green = those numbers win this bet, the rolled one outlined) above the die that was rolled."""
-    img = Image.new("RGB", (760, 330), _BG)
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((8, 8, 751, 321), radius=24, outline="#3a4a72", width=3)
-    _pill(d, 380, 50, headline, "#0f1626", "#cfd8dc", 22)
-    for n in range(1, 13):
-        x0 = 24 + (n - 1) * 60
-        fill = "#2e7d4f" if n in winning else "#2b3550"
-        d.rounded_rectangle((x0, 92, x0 + 52, 144), radius=10, fill=fill,
-                            outline="#ffffff" if n == face else "#3a4a72", width=5 if n == face else 2)
-        d.text((x0 + 26, 118), str(n), font=_font(24), fill="#ffffff" if n in winning else "#8fa0c4", anchor="mm")
-    fill, ink = _PILL[banner]
-    edge = "#43a047" if banner == "WIN" else "#c62828"
-    d.rounded_rectangle((320, 172, 440, 292), radius=22, fill="#fbfaf5", outline=edge, width=7)
-    d.text((380, 232), str(face), font=_font(74), fill="#1c1c24", anchor="mm")
-    _pill(d, 190, 232, "ROLLED", "#0f1626", "#cfd8dc", 20)
-    _pill(d, 570, 232, banner, fill, ink, 26)
-    out = BytesIO()
-    img.save(out, format="PNG")
-    return out.getvalue()
-
-
-def dice_attachment(face: int, winning: list[int], headline: str, banner: str) -> discord.File:
-    alt = f"The die rolled {face}. {headline}: winning numbers {', '.join(map(str, winning))}. Result: {banner.lower()}."
-    return discord.File(BytesIO(_dice_png(face, tuple(winning), headline, banner)), filename="dice.png", description=alt)
 
 
 # ------------------------------------------------------------------------------------------------ wheel
@@ -139,3 +99,89 @@ def wheel_attachment(index: int, *, animated: bool = True) -> discord.File:
         return discord.File(BytesIO(_wheel_gif(index)), filename="wheel.gif",
                             description=f"The prize wheel spins and stops on {label}.")
     return discord.File(BytesIO(_wheel_png(index)), filename="wheel.png", description=f"Prize wheel stopped on {label}.")
+
+
+# ------------------------------------------------------------------------------------------------ coin (/flip)
+
+_COIN = 230
+_COINS = {  # face -> (rim, body, ink)
+    "heads": ("#a67c00", "#f4c542", "#6b4e00"),
+    "jackpot": ("#b8860b", "#ffd84d", "#7a5200"),
+    "tails": ("#607d8b", "#c3ced4", "#33434c"),
+}
+
+
+@lru_cache(maxsize=8)
+def _coin_face(kind: str) -> Image.Image:
+    """One side of the coin, full width, drawn once: a rim, a body and a letter (H, T) or a star (jackpot)."""
+    rim, body, ink = _COINS[kind]
+    img = Image.new("RGBA", (_COIN, _COIN), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    d.ellipse((0, 0, _COIN - 1, _COIN - 1), fill=rim)
+    d.ellipse((12, 12, _COIN - 13, _COIN - 13), fill=body)
+    d.ellipse((26, 26, _COIN - 27, _COIN - 27), outline=rim, width=4)
+    c = _COIN / 2
+    if kind == "jackpot":
+        pts = []
+        for k in range(10):
+            r = 62 if k % 2 == 0 else 26
+            a = -math.pi / 2 + k * math.pi / 5
+            pts.append((c + r * math.cos(a), c + r * math.sin(a)))
+        d.polygon(pts, fill=ink)
+    else:
+        d.text((c, c), "H" if kind == "heads" else "T", font=_font(110), fill=ink, anchor="mm")
+    return img
+
+
+def _draw_coin(front: str, back: str, phi: float, lift: float) -> Image.Image:
+    """The coin `phi` radians into its spin, `lift` pixels off the ground. A spinning coin is just a squashed circle: its width is
+    |cos(phi)|, and which side shows depends on the sign of cos(phi)."""
+    img = Image.new("RGB", (420, 360), _BG)
+    d = ImageDraw.Draw(img)
+    ground_y = 336
+    squeeze = 1 - 0.55 * min(1.0, lift / 70)            # the shadow shrinks as the coin rises
+    d.ellipse((210 - 80 * squeeze, ground_y - 9, 210 + 80 * squeeze, ground_y + 9), fill="#0f1626")
+    scale = abs(math.cos(phi))
+    face = _coin_face(front if math.cos(phi) >= 0 else back)
+    w = max(6, int(_COIN * scale))
+    coin = face.resize((w, _COIN), Image.Resampling.LANCZOS)
+    img.paste(coin, (int(210 - w / 2), int(ground_y - 8 - _COIN - lift)), coin)
+    return img
+
+
+COIN_FRAMES, COIN_HALF_TURNS = 20, 8      # 8 half-turns: even, so the coin ends with its front side up
+COIN_FIRST_MS, COIN_LAST_MS, COIN_HOLD_MS = 45, 150, 1500
+
+
+def coin_frames() -> list[tuple[float, float, int]]:
+    """(rotation in radians, height in px, display time in ms) per frame: a toss that rises, falls and settles flat, front up."""
+    out = []
+    for k in range(COIN_FRAMES):
+        t = k / COIN_FRAMES
+        phi = math.pi * COIN_HALF_TURNS * (1 - (1 - t) ** 2)           # spins fast, slows as it lands
+        lift = 70 * math.sin(math.pi * t) * (1 - t * 0.2)
+        out.append((phi, lift, int(COIN_FIRST_MS + (COIN_LAST_MS - COIN_FIRST_MS) * t)))
+    out.append((math.pi * COIN_HALF_TURNS, 0.0, COIN_HOLD_MS))
+    return out
+
+
+def coin_duration_s() -> float:
+    return sum(ms for _, _, ms in coin_frames()[:-1]) / 1000
+
+
+@lru_cache(maxsize=8)
+def _coin_gif(kind: str) -> bytes:
+    """The toss as an animated GIF that plays once and rests on `kind` ('heads', 'tails' or 'jackpot'). Only three exist."""
+    back = "tails" if kind != "tails" else "heads"
+    spec = coin_frames()
+    imgs = [_draw_coin(kind, back, phi, lift) for phi, lift, _ in spec]
+    palette = imgs[-1].quantize(colors=64, method=Image.Quantize.MEDIANCUT)
+    frames = [im.quantize(palette=palette, dither=Image.Dither.NONE) for im in imgs]
+    out = BytesIO()
+    frames[0].save(out, format="GIF", save_all=True, append_images=frames[1:], duration=[ms for _, _, ms in spec], disposal=1)
+    return out.getvalue()
+
+
+def coin_attachment(kind: str) -> discord.File:
+    word = {"heads": "heads", "tails": "tails", "jackpot": "the jackpot star"}[kind]
+    return discord.File(BytesIO(_coin_gif(kind)), filename="coin.gif", description=f"A coin is tossed and lands on {word}.")

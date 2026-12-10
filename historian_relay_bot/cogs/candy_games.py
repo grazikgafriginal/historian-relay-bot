@@ -1,10 +1,10 @@
-"""/dice and /wheel: two instant candy games. Each is settled in one atomic step (see Database.candy_play) *before* the result
+"""/wheel: an instant candy game. It is settled in one atomic step (see Database.candy_play) *before* the result
 is shown, so a failed message can never cost or earn anyone candy. Rules and odds live in utils/candy_games.py."""
 from __future__ import annotations
 
 import asyncio
 import logging
-from typing import Literal, Optional
+from typing import Optional
 
 import discord
 from discord import app_commands
@@ -14,7 +14,7 @@ from historian_relay_bot.utils import candy_games as rules
 from historian_relay_bot.utils.candy_text import need_more
 
 from .candy import _BLUE, _GOLD, _GREEN, _RED, _section
-from .candy_games_art import _wheel_gif, dice_attachment, spin_duration_s, wheel_attachment
+from .candy_games_art import _wheel_gif, spin_duration_s, wheel_attachment
 
 log = logging.getLogger(__name__)
 
@@ -27,10 +27,7 @@ class CandyGamesCog(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
 
-    # Overridable in tests: the dice and the wheel.
-    def roll(self) -> int:
-        return rules.roll()
-
+    # Overridable in tests: the wheel.
     def spin(self) -> int:
         return rules.spin()
 
@@ -64,48 +61,6 @@ class CandyGamesCog(commands.Cog):
         except Exception:  # goals are a bonus; they must never get in the way of a settled game
             log.exception("Could not settle goals after a quick game")
             return []
-
-    # ------------------------------------------------------------------ /dice
-
-    @commands.hybrid_command(
-        name="dice",
-        description="Roll a 12-sided die. Bet on one number, or on rolling over or under a number. Rarer bets pay more.",
-    )
-    @app_commands.describe(
-        bet=f"Candy to bet ({MIN_BET:,} to {MAX_BET:,})",
-        mode="exact = that number · over = higher than the number · under = lower than the number",
-        number="The number to bet on, 1 to 12",
-    )
-    @commands.guild_only()
-    async def dice(
-        self, ctx: commands.Context, bet: commands.Range[int, MIN_BET, MAX_BET],
-        mode: Literal["exact", "over", "under"], number: commands.Range[int, 1, rules.FACES],
-    ):
-        candy = await self._gate(ctx)
-        if candy is False:
-            return
-        problem = rules.bet_problem(mode, number)
-        if problem:
-            await ctx.send(problem, ephemeral=True)
-            return
-        face = self.roll()
-        payout = rules.payout(bet, mode, number, face)
-        balance = await self._settle(ctx, bet, payout)
-        if balance is None:
-            return
-        winning = rules.winning_faces(mode, number)
-        times = rules.multiplier_text(mode, number)
-        headline = f"{mode.upper()} {number} · pays {times}"
-        won = payout > 0
-        banner, colour = ("WIN", _GREEN) if won else ("LOSE", _RED)
-        line = (f"It rolled **{face}**: you win **{payout - bet:,}** candy." if won
-                else f"It rolled **{face}**: you lose **{bet:,}** candy.")
-        embed = discord.Embed(
-            title="Dice",
-            description=f"{ctx.author.mention} bets **{bet:,}** candy on **{mode} {number}** (pays **{times}**)\n{line}",
-            colour=colour,
-        )
-        await self._finish(ctx, candy, embed, dice_attachment(face, winning, headline, banner), balance, await self._goals(candy, ctx))
 
     # ------------------------------------------------------------------ /wheel
 

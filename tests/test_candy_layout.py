@@ -98,3 +98,67 @@ def test_a_lost_flip_and_a_failed_steal_are_public_but_errors_stay_private():
         assert sent[-1][1] is True                                         # errors stay private
 
     scenario(body)
+
+
+def test_a_coinflip_shows_the_toss_first_then_swaps_it_for_the_result_card(monkeypatch):
+    from test_candy_qol import G
+
+    async def body(db):
+        monkeypatch.setattr(candy, "FLIP_ANIMATION", True)
+        monkeypatch.setattr(candy, "FLIP_REVEAL_S", 0)
+        for win in (False, True):
+            cog, ctx, sent = build(db)
+            await db.candy_get(G, 1)
+            await db.candy_update(G, 1, candy=100)
+            monkeypatch.setattr(candy, "flip_coin", lambda win=win: (win, False))
+            edits, sends = [], []
+
+            async def send(content=None, **kw):
+                sends.append(kw)
+
+                class Message:
+                    async def edit(self, **ekw):
+                        edits.append(ekw)
+                return Message()
+            ctx.send = send
+            await cog.coinflip.callback(cog, ctx, 10)
+            assert len(sends) == 1 and len(edits) == 1                                   # one message, edited
+            first = sends[0]
+            assert first["file"].filename == "coin.gif" and "Flipping" in first["embed"].title
+            assert first["embed"].image.url == "attachment://coin.gif"
+            assert "won" not in first["embed"].title and "lost" not in first["embed"].title   # the toss doesn't give it away
+            assert ("won" if win else "lost") in edits[0]["embed"].title                 # the result arrives by editing...
+            assert edits[0]["attachments"] == []                                         # ...and the picture is removed
+
+    scenario(body)
+
+
+def test_the_coin_animation_ends_on_the_result_and_falls_back_cleanly(monkeypatch):
+    import io
+    import math
+
+    from PIL import Image
+
+    from historian_relay_bot.cogs import candy_games_art as art
+
+    frames = art.coin_frames()
+    assert art.COIN_HALF_TURNS % 2 == 0                                   # an even number of half-turns: the front side lands up
+    assert frames[-1][0] == math.pi * art.COIN_HALF_TURNS and frames[-1][1] == 0      # and it rests flat on the ground
+    assert all(f[1] >= 0 for f in frames) and 1.5 <= art.coin_duration_s() <= 4
+    for kind, word in (("heads", "heads"), ("tails", "tails"), ("jackpot", "jackpot star")):
+        gif = art.coin_attachment(kind)
+        data = gif.fp.read()
+        assert gif.filename == "coin.gif" and data[:6] == b"GIF89a" and len(data) < 500_000
+        assert word in gif.description
+        assert Image.open(io.BytesIO(data)).n_frames == len(frames)
+
+    async def body(db):
+        monkeypatch.setattr(candy, "FLIP_ANIMATION", True)
+        monkeypatch.setattr(candy, "_coin_gif", lambda k: (_ for _ in ()).throw(RuntimeError("no encoder")))
+        cog, ctx, sent = build(db)
+        await db.candy_get(1, 1)
+        monkeypatch.setattr(candy, "flip_coin", lambda: (True, False))
+        await cog.coinflip.callback(cog, ctx, 10)
+        assert len(sent) == 1 and "You won" in sent[0][0].title                           # no animation: the result still arrives
+
+    scenario(body)

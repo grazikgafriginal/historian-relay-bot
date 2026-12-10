@@ -267,6 +267,13 @@ balance; `/candy help` explains it in Discord):
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
 
+### Coin toss animation (`/flip`)
+A flip first posts "Flipping the coin…" with a short animated GIF of a coin tossed into the air (about 2 seconds). It lands on **H**
+(you won), **T** (you lost) or a **star** (the 3x jackpot). Then the same message is edited into the normal result card and the
+picture is removed, so the channel isn't left with a big image. The flip is settled and paid before the animation starts, so
+it is only presentation. The three GIFs are built on first use in a background thread (about 0.05s each) and cached; if one can't be
+built, the result card simply appears at once.
+
 ### The daily card (`/secret`)
 Once a day a card called **Secret Hitler** (the name is `SECRET_CARD_NAME` in `cogs/candy.py`) drops in one of the
 `CANDY_DROP_CHANNEL_IDS` channels, at a time that changes every day (between 10:00 and 22:00 UTC). The first member to press
@@ -284,16 +291,10 @@ so a restart can neither skip it nor repeat it. No drop channels configured mean
 Workers earn 20 candy an hour each, so a full set is a lot to lose: a shield is the defence, and `/candystats` will show if this
 is shifting the economy too much.
 
-### Quick games: `/dice` and `/wheel`
-Two instant games, both with a bet of 10 to 100,000 candy and a picture of the result. Each is settled in one atomic step before
+### Quick game: `/wheel`
+An instant game with a bet of 10 to 100,000 candy. It is settled in one atomic step before
 anything is shown (the same one-step guarantee as blackjack), and they obey the same channel limits as the rest of the event.
 
-- **`/dice <bet> <exact|over|under> <number>`** rolls one 12-sided die. Bet on an exact number, or on rolling **over** or **under**
-  a number (that number itself is excluded). The payout is 12 divided by how many numbers win, so it is fair: `over 6` (7 to 12,
-  six numbers) pays **2x**, `under 4` (1 to 3) pays **4x**, a single number pays **12x**, and `over 11` (just 12) pays **12x**.
-  Impossible bets (`over 12`, `under 1`) and ones that cover 11 or 12 numbers and would barely pay are refused. Payouts round
-  down to whole candy, which is the only edge. Example: `/dice 100 over 6` or `!dice 100 exact 7`. The picture shows all twelve
-  numbers with the winning ones in green and the roll outlined.
 - **`/wheel <bet>`**, a prize wheel with 24 equal slices: 8 of 0x, 8 of 0.5x, 3 of 1x, 4 of 1.5x and one 10x. It returns **95.8%** on
   average (23/24), so it is a small candy sink and the 10x is a real event. Half a candy rounds down.
   The picture is an **animated GIF**: the wheel spins fast, slows down and stops with the winning slice under the pointer (about
@@ -302,7 +303,7 @@ anything is shown (the same one-step guarantee as blackjack), and they obey the 
   build (in a background thread, so the bot never stalls) and is cached per slice, so it costs next to nothing on a small host;
   if it can't be built, the still picture and result appear at once.
 
-Both count toward the "Feeling Lucky" goal, and `/candystats` shows how much they have taken or paid out.
+Both count toward the "Feeling Lucky" goal, and `/candystats` shows how much it has taken or paid out.
 
 ### Economy stats (`/candystats`)
 Server managers only, private reply: players and how many were active in the last 24h, candy in circulation (total, average,
