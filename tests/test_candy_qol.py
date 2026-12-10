@@ -75,7 +75,7 @@ def test_a_brand_new_players_first_card_welcomes_them_and_shows_what_is_ready_an
         cog, ctx, sent = build(db)
         await cog.work.callback(cog, ctx)
         embed = sent[0][0]
-        assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?", "💡 What to buy (🔒 = keep saving)"]   # First Shift just done
+        assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?"]   # First Shift just done
         welcome = field(embed, "👋 Welcome to the candy event!")
         assert "1,000" in welcome and "/candy work" in welcome and "/candy goals" in welcome
         nxt = field(embed, "▶ What next?")
@@ -137,16 +137,22 @@ def test_the_new_card_layout_is_compact_and_puts_income_first():
                          "stealing_attempts=2 WHERE user_id='1'")
         await db.commit()
         await cog.pay.callback(cog, ctx, member(9), 1)
-        desc = sent[0][0].description
-        lines = desc.split("\n")
+        # an everyday reply (here /pay): three short lines, the avatar as a thumbnail, no footer
+        embed = sent[0][0]
+        lines = embed.description.split("\n")
         # 1 paid away, plus the goal bonuses this reply settles first: Hired Help (+100) and Climbing the Ladder (+500)
         assert lines[0] == f"🍬 **{START - 1 + 100 + 500:,}** candy"
-        assert lines[1] == f"📈 **{4 * 2 * candy.WORKER_YIELD:,}**/hour · 4 worker(s) · **2x** multiplier"
-        assert lines[2].startswith("🔥 Streak **0** day(s)") and "🛡️ No shield" in lines[2]
-        assert lines[3].startswith("🍀 Lucky flip:") and len(lines) == 4          # four short lines, nothing else
-        embed = sent[0][0]
-        assert embed.author.name == "P1" and embed.thumbnail.url is None          # the avatar is in the author line
-        assert embed.footer.text == "🎁 3 gifts · 🕵️ 2 steal attempts · 😬 robbed 1×"   # the trivia is one quiet line
+        assert lines[1] == f"📈 **{4 * 2 * candy.WORKER_YIELD:,}**/hour · 4 worker(s) · **2x**"
+        assert lines[2].startswith("🔥 Streak **0**") and "🛡️ No shield" in lines[2] and len(lines) == 3
+        assert embed.thumbnail.url == "http://x/a.png" and embed.footer.text is None
+        assert "💡 What to buy (🔒 = keep saving)" not in names(embed)
+
+        # /balance is the detailed card: adds the lucky-flip line, the trivia footer and the buy hint
+        await cog.candy.callback(cog, ctx, None)
+        full = sent[1][0]
+        assert full.description.split("\n")[3].startswith("🍀 Lucky flip:")
+        assert full.footer.text == "🎁 3 gifts · 🕵️ 2 steal attempts · 😬 robbed 1×"
+        assert "💡 What to buy (🔒 = keep saving)" in names(full)
 
         cog2, ctx2, sent2 = build(db, uid=2)
         await cog2.pay.callback(cog2, ctx2, member(9), 1)

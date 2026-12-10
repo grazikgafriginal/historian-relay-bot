@@ -267,6 +267,13 @@ balance; `/candy help` explains it in Discord):
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
 
+### Short commands
+The everyday commands also work without the `candy` prefix, as slash or `!` commands: `work`, `claim` (the daily reward;
+`!daily` already belongs to GuessYear), `balance` (`bal`), `coinflip`, `pay`, `steal`, `shop`, `buy`, `leaderboard` (`lb`),
+`buy_worker` (`hire`) and `upgrade`. They run the same code as `/candy ...`, so cooldowns, channel limits and goals behave
+identically, and the long forms keep working. Set `CANDY_SHORTCUTS_ENABLED=false` to turn the short forms off, for example if
+another bot in the server answers the same `!` words.
+
 ### Guidance for players
 The economy is meant to explain itself:
 
@@ -277,9 +284,9 @@ The economy is meant to explain itself:
 - **"💡 What to buy"** on your own card: the next worker's price, its income per hour and how long it takes to pay for itself,
   and the next upgrade's price with what it adds (per `work`, and per hour from your workers). ✅ means you can afford it now,
   🔒 means keep saving. It disappears once workers and multiplier are both maxed.
-- **A tidier card.** Four short lines (balance, income per hour and multiplier, streak and shield, lucky-flip bonus). The player's
-  name and avatar sit in the author line instead of a thumbnail, so nothing wraps around a picture, and the trivia (gifts claimed,
-  steal attempts, times robbed) is a small footer.
+- **A tidier card.** Everyday replies (`work`, `pay`, ...) are the title plus three short lines (balance, income and multiplier,
+  streak and shield) with your avatar as a thumbnail, then "▶ What next?". `/balance` (and a coinflip result) is the detailed
+  card: it adds the lucky-flip line, a small trivia footer (gifts, steal attempts, times robbed) and the "💡 What to buy" hint.
 - **A one-time welcome** appears on a new player's first *successful* reply (an error doesn't use it up): the starting 1,000 candy
   and the three things to do first. Reading `/candy help` counts as the welcome. Accounts that existed before this update are
   never welcomed. `/candy help` itself opens with a three-step quick start.

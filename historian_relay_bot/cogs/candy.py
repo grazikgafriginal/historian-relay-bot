@@ -283,8 +283,10 @@ class CandyCog(commands.Cog):
         return max(0, LUCKY_POOL_PER_MULT * int(row["multiplier"]) - used)
 
     def _profile_embed(
-        self, member: discord.abc.User, row, title: str, colour: discord.Colour
+        self, member: discord.abc.User, row, title: str, colour: discord.Colour, *, detail: bool = False
     ) -> discord.Embed:
+        """The stat block under a title: three short lines, like the original bot. `detail` adds the lucky-flip line and
+        the trivia footer (used on /balance and after a coinflip, where they matter)."""
         now = now_ts()
         # A streak that has already lapsed (no claim in the window) is shown as 0; it resets on the next claim.
         live = row["last_daily_ts"] is not None and now - row["last_daily_ts"] < STREAK_WINDOW_S
@@ -298,23 +300,24 @@ class CandyCog(commands.Cog):
         )
         workers, mult = int(row["worker_count"]), int(row["multiplier"])
         income = (
-            f"📈 **{workers * mult * WORKER_YIELD:,}**/hour · {workers} worker(s) · **{mult}x** multiplier"
+            f"📈 **{workers * mult * WORKER_YIELD:,}**/hour · {workers} worker(s) · **{mult}x**"
             if workers
             else f"📈 No workers yet · **{mult}x** multiplier"
         )
-        shield = f"🛡️ Shield ends <t:{row['shield_until']}:R>" if row["shield_until"] > now else "🛡️ No shield"
-        # Short lines, no thumbnail (the avatar sits in the author line): nothing wraps around a picture any more.
-        description = (
-            f"🍬 **{row['candy']:,}** candy\n"
-            f"{income}\n"
-            f"🔥 Streak **{streak}** day(s) (best {row['best_streak']}) · {shield}\n"
-            f"{lucky}"
-        )
-        embed = discord.Embed(title=title, description=description, colour=colour)
-        embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
-        embed.set_footer(
-            text=f"🎁 {row['gifts_claimed']} gifts · 🕵️ {row['stealing_attempts']} steal attempts · 😬 robbed {row['stolen_from']}×"
-        )
+        shield = f"🛡️ Shielded <t:{row['shield_until']}:R>" if row["shield_until"] > now else "🛡️ No shield"
+        lines = [
+            f"🍬 **{row['candy']:,}** candy",
+            income,
+            f"🔥 Streak **{streak}** (best {row['best_streak']}) · {shield}",
+        ]
+        if detail:
+            lines.append(lucky)
+        embed = discord.Embed(title=title, description="\n".join(lines), colour=colour)
+        embed.set_thumbnail(url=member.display_avatar.url)
+        if detail:
+            embed.set_footer(
+                text=f"🎁 {row['gifts_claimed']} gifts · 🕵️ {row['stealing_attempts']} steal attempts · 😬 robbed {row['stolen_from']}×"
+            )
         return embed
 
     @staticmethod
@@ -360,10 +363,11 @@ class CandyCog(commands.Cog):
 
     async def _card(
         self, ctx: commands.Context, member: discord.abc.User, row, title: str, colour: discord.Colour,
-        *, won: Optional[list] = None,
+        *, won: Optional[list] = None, detail: bool = False,
     ) -> discord.Embed:
-        """A profile card. On the player's own card it also shows what to do next, and (once, to newcomers) a welcome."""
-        embed = self._profile_embed(member, row, title, colour)
+        """A profile card. On the player's own card it also shows what to do next, and (once, to newcomers) a welcome.
+        Only a `detail` card (/balance) adds the longer extras, so everyday replies stay short."""
+        embed = self._profile_embed(member, row, title, colour, detail=detail)
         if member.id != ctx.author.id:
             return embed
         g, u = ctx.guild.id, member.id
@@ -379,7 +383,7 @@ class CandyCog(commands.Cog):
             )
         done = await self.bot.db.candy_goals_done(g, u)
         embed.add_field(name="▶ What next?", value=self._next_step(row, done, now_ts()), inline=False)
-        hint = self._buy_hint(row)
+        hint = self._buy_hint(row) if detail else ""
         if hint:
             embed.add_field(name="💡 What to buy (🔒 = keep saving)", value=hint, inline=False)
         return embed
@@ -392,6 +396,7 @@ class CandyCog(commands.Cog):
         member: Optional[discord.abc.User] = None,
         *,
         award: Optional[bool] = None,
+        detail: bool = False,
     ):
         """Send `title` above a profile card (the caller's by default). Failures are ephemeral on slash.
 
@@ -405,7 +410,7 @@ class CandyCog(commands.Cog):
         if (colour != _RED if award is None else award) and member.id == ctx.author.id:
             won = await self._award_goals(ctx.guild.id, member.id)
         row = await self.bot.db.candy_get(ctx.guild.id, member.id)
-        embed = await self._card(ctx, member, row, title, colour, won=won)
+        embed = await self._card(ctx, member, row, title, colour, won=won, detail=detail)
         await ctx.send(embed=embed, ephemeral=(colour == _RED))
 
     async def _award_goals(self, guild_id: int, user_id: int) -> list[Goal]:
@@ -450,7 +455,7 @@ class CandyCog(commands.Cog):
         won = await self._award_goals(ctx.guild.id, target.id) if target.id == ctx.author.id else []
         if won:
             row = await self.bot.db.candy_get(ctx.guild.id, target.id)  # goal bonuses were just paid
-        await ctx.send(embed=await self._card(ctx, target, row, title, _BLUE, won=won))
+        await ctx.send(embed=await self._card(ctx, target, row, title, _BLUE, won=won, detail=True))
 
     @candy.command(name="leaderboard", description="Top players: richest, best coinflip winnings, rock-paper-scissors or blackjack.")
     @app_commands.describe(board="candy = richest (default) · coinflip = biggest net coinflip winnings · rps = rock-paper-scissors · blackjack = blackjack winnings")
@@ -567,34 +572,47 @@ class CandyCog(commands.Cog):
             "**New here? Start with these three:**\n"
             f"1️⃣ `work` every {WORK_COOLDOWN_S // 60} minutes\n"
             "2️⃣ `daily` once a day (a streak adds a bonus)\n"
-            "3️⃣ `goals` shows what to do next, with a bonus for each step\n"
-            "Your balance card (`/candy`) always ends with **What next?**: what's ready and your next goal.\n\n"
-            "`goals` — a step-by-step path through everything, with a bonus for each step\n"
-            "`leaderboard` — the richest members in the server\n\n"
-            "**Earn**\n"
-            f"`work` — mine gems every {WORK_COOLDOWN_S // 60} min ({WORK_RANGE[0]}-{WORK_RANGE[1]} x multiplier)\n"
-            f"`daily` — claim every {DAILY_COOLDOWN_S // 3600}h ({DAILY_RANGE[0]}-{DAILY_RANGE[1]} x multiplier), "
-            f"+{STREAK_BONUS_PCT}% per day of streak (max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
-            f"`buy_worker <n>` — hire workers (max {MAX_WORKERS}): each earns {WORKER_YIELD} x your multiplier in candy per "
-            f"hour. The first costs {WORKER_BASE_COST}, and each one you own adds {WORKER_COST_STEP} to the next\n"
-            f"`upgrade` — +1 multiplier (max {MAX_MULTIPLIER}), costs {UPGRADE_BASE_COST} + {UPGRADE_STEP_COST} x current multiplier\n"
-            "Watch for hourly gift drops and press the button first!\n\n"
-            "**Spend**\n"
-            "`shop` — browse roles and perks; `buy <item>` to purchase; `inventory` shows what you own\n\n"
-            "**Gamble**\n"
-            f"`coinflip <amount>` — {COINFLIP_WIN_CHANCE:.0%} to double your bet, and 1 in {JACKPOT_ODDS} wins is a "
-            f"🎰 jackpot paying {JACKPOT_MULT}x. Your first {LUCKY_POOL_PER_MULT:,} x multiplier candy wagered each day "
-            f"(UTC) earns a 🍀 +{LUCKY_BONUS_PCT}% bonus on wins\n"
-            f"`ticket <n>` — lottery tickets, {CANDY_TICKET_PRICE} candy each. `pot` shows the pot.\n"
-            "Separate commands: `/blackjack <bet>` (play the dealer, blackjack pays 3:2) and `/rps <bet> [@user]` "
-            "(rock-paper-scissors duels that others can bet on)\n\n"
-            "**Mischief**\n"
-            "`steal @user <amount>` — risky! Stealing about a fifth of their balance is a coin flip\n"
-            f"`shield <hours>` — block thieves; costs (workers + 1) x {SHIELD_COST_PER_WORKER_HOUR} candy per hour\n"
-            f"`pardon` — wipe your stealing attempts for {PARDON_COST} candy\n"
-            "`pay @user <amount>` — send candy to a friend\n\n"
-            "Use these as `/candy <command>` or `!candy <command>`."
+            "3️⃣ `goals`: a bonus for every step\n"
+            "Your `balance` card always ends with **What next?**"
         )
+        embed.add_field(
+            name="💰 Earn",
+            value=(
+                f"`work` · {WORK_RANGE[0]}-{WORK_RANGE[1]} × multiplier, every {WORK_COOLDOWN_S // 60} min\n"
+                f"`daily` · {DAILY_RANGE[0]}-{DAILY_RANGE[1]} × multiplier, every {DAILY_COOLDOWN_S // 3600}h "
+                f"(+{STREAK_BONUS_PCT}% per streak day, max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
+                f"`buy_worker` · passive {WORKER_YIELD} × multiplier per hour each (max {MAX_WORKERS})\n"
+                f"`upgrade` · +1 multiplier (max {MAX_MULTIPLIER})\n"
+                "Hourly gift drops: press the button first!"
+            ),
+            inline=False,
+        )
+        embed.add_field(name="🛍️ Spend", value="`shop` · `buy <item>` · `inventory`", inline=False)
+        embed.add_field(
+            name="🎲 Gamble",
+            value=(
+                f"`coinflip <amount>` · {COINFLIP_WIN_CHANCE:.0%} to double, 1 win in {JACKPOT_ODDS} is a 🎰 {JACKPOT_MULT}x jackpot; "
+                f"a daily 🍀 +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
+                f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
+                "`/blackjack <bet>` · play the dealer, blackjack pays 3:2\n"
+                "`/rps <bet> [@user]` · rock-paper-scissors duels"
+            ),
+            inline=False,
+        )
+        embed.add_field(
+            name="😈 Mischief",
+            value=(
+                "`steal @user <amount>` · risky: about a fifth of their candy is a coin flip\n"
+                f"`shield <hours>` · blocks thieves, (workers + 1) × {SHIELD_COST_PER_WORKER_HOUR} per hour\n"
+                f"`pardon` · wipes your steal attempts, {PARDON_COST} candy\n"
+                "`pay @user <amount>` · send candy"
+            ),
+            inline=False,
+        )
+        if getattr(self.bot.cfg, "CANDY_SHORTCUTS_ENABLED", True):
+            embed.set_footer(text="Type them short: /work, !balance, !coinflip 100 · or in full: /candy work")
+        else:
+            embed.set_footer(text="Use them as /candy <command> or !candy <command>")
         await ctx.send(embed=embed)
 
     # ---- earning ----
@@ -705,11 +723,11 @@ class CandyCog(commands.Cog):
         lucky_note = f" 🍀 (incl. {bonus:,} lucky bonus)" if bonus else ""
         if jackpot:
             total = amount * JACKPOT_MULT + bonus
-            await self._reply(ctx, f"🎰 JACKPOT! You won {total:,} candy ({JACKPOT_MULT}x your bet)!{lucky_note}", _GOLD)
+            await self._reply(ctx, f"🎰 JACKPOT! You won {total:,} candy ({JACKPOT_MULT}x your bet)!{lucky_note}", _GOLD, detail=True)
         elif won:
-            await self._reply(ctx, f"You won {amount + bonus:,} candy!{lucky_note}", _GREEN)
+            await self._reply(ctx, f"You won {amount + bonus:,} candy!{lucky_note}", _GREEN, detail=True)
         else:
-            await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True)  # losing still counts as a flip
+            await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True, detail=True)  # losing still counts as a flip
 
     @candy.command(name="ticket", description="Buy lottery tickets (25 candy each).")
     async def ticket(self, ctx: commands.Context, tickets: commands.Range[int, 1, 10_000]):

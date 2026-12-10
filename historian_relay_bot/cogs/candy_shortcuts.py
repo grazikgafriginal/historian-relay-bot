@@ -1,0 +1,105 @@
+"""Short, top-level versions of the everyday candy commands: ``/work`` and ``!work`` instead of ``/candy work``.
+
+Each shortcut only forwards to the real ``/candy`` command, so the rules, cooldowns, channel gates and goal tracking are
+exactly the same code path. The long ``/candy ...`` forms keep working.
+
+``/daily`` is not on the list on purpose: ``!daily`` already belongs to GuessYear's daily challenge, so the candy one is
+``/claim``. Turn the whole set off with ``CANDY_SHORTCUTS_ENABLED=false`` (e.g. if another bot in the server answers the
+same ``!`` words).
+"""
+from __future__ import annotations
+
+from typing import Literal, Optional
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from .candy import MAX_AMOUNT, MAX_WORKERS, CandyCog
+
+
+class CandyShortcuts(commands.Cog):
+    def __init__(self, bot):
+        self.bot = bot
+
+    def _candy(self) -> CandyCog:
+        cog = self.bot.get_cog("CandyCog")
+        if cog is None:  # only if the candy cog was unloaded while this one stayed
+            raise commands.CommandError("The candy event isn't running right now.")
+        return cog
+
+    @commands.hybrid_command(name="work", description="Mine for gems and earn candy (every 5 minutes).")
+    @commands.guild_only()
+    async def work(self, ctx: commands.Context):
+        c = self._candy()
+        await c.work.callback(c, ctx)
+
+    @commands.hybrid_command(name="claim", description="Claim your daily candy reward (same as /candy daily).")
+    @commands.guild_only()
+    async def claim(self, ctx: commands.Context):
+        c = self._candy()
+        await c.daily.callback(c, ctx)
+
+    @commands.hybrid_command(name="balance", aliases=["bal"], description="Check your candy balance (or someone else's).")
+    @commands.guild_only()
+    async def balance(self, ctx: commands.Context, member: Optional[discord.Member] = None):
+        c = self._candy()
+        await c.candy.callback(c, ctx, member)
+
+    @commands.hybrid_command(name="coinflip", description="Double your bet or lose it. Jackpots pay triple.")
+    @commands.guild_only()
+    async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_AMOUNT]):
+        c = self._candy()
+        await c.coinflip.callback(c, ctx, amount)
+
+    @commands.hybrid_command(name="pay", description="Pay another member some of your candy.")
+    @commands.guild_only()
+    async def pay(self, ctx: commands.Context, member: discord.Member, amount: commands.Range[int, 1, MAX_AMOUNT]):
+        c = self._candy()
+        await c.pay.callback(c, ctx, member, amount)
+
+    @commands.hybrid_command(name="steal", description="Try stealing candy from a member. Risky!")
+    @commands.guild_only()
+    async def steal(self, ctx: commands.Context, member: discord.Member, amount: commands.Range[int, 1, MAX_AMOUNT]):
+        c = self._candy()
+        await c.steal.callback(c, ctx, member, amount)
+
+    @commands.hybrid_command(name="shop", description="Browse the candy shop.")
+    @commands.guild_only()
+    async def shop(self, ctx: commands.Context):
+        c = self._candy()
+        await c.shop.callback(c, ctx)
+
+    @commands.hybrid_command(name="buy", description="Buy something from the candy shop.")
+    @app_commands.describe(item="The item's name (or its # number from /shop)")
+    @commands.guild_only()
+    async def buy(self, ctx: commands.Context, *, item: str):
+        c = self._candy()
+        await c.buy.callback(c, ctx, item=item)
+
+    @buy.autocomplete("item")
+    async def _buy_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._candy()._item_autocomplete(interaction, current)
+
+    @commands.hybrid_command(name="leaderboard", aliases=["lb"], description="Top players: candy, coinflip, rps or blackjack.")
+    @app_commands.describe(board="candy = richest (default) · coinflip · rps · blackjack")
+    @commands.guild_only()
+    async def leaderboard(self, ctx: commands.Context, board: Literal["candy", "coinflip", "rps", "blackjack"] = "candy"):
+        c = self._candy()
+        await c.leaderboard.callback(c, ctx, board)
+
+    @commands.hybrid_command(name="buy_worker", aliases=["hire"], description="Hire workers that earn candy every hour.")
+    @commands.guild_only()
+    async def buy_worker(self, ctx: commands.Context, number: commands.Range[int, 1, MAX_WORKERS] = 1):
+        c = self._candy()
+        await c.buy_worker.callback(c, ctx, number)
+
+    @commands.hybrid_command(name="upgrade", description="Raise your candy multiplier by 1.")
+    @commands.guild_only()
+    async def upgrade(self, ctx: commands.Context):
+        c = self._candy()
+        await c.upgrade.callback(c, ctx)
+
+
+async def setup(bot):
+    await bot.add_cog(CandyShortcuts(bot))
