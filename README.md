@@ -251,6 +251,7 @@ balance; `/candy help` explains it in Discord):
 | Command | What it does |
 | --- | --- |
 | `balance [member]` | Balance card: candy, multiplier, workers, gifts claimed, times robbed, shield. New accounts start with 1000 candy. |
+| `leaderboard` | Top 10 richest members (with multiplier/workers). If you're outside the top 10, the footer shows your rank. Mentions render as names without pinging. |
 | `work` | Every 5 min: 50–100 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
 | `daily` | Every 20h: 500–1500 × multiplier candy. |
 | `buy_worker <n>` | 100 candy each, max 100. Each worker earns your multiplier in candy every hour. |

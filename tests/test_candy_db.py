@@ -139,3 +139,20 @@ def test_steal_chance_shape():
     assert steal_success_chance(1000, 1000, 0) < 0.001  # everything: hopeless
     assert abs(steal_success_chance(200, 1000, 10) - 0.4) < 1e-9  # each attempt costs 1%
     assert steal_success_chance(1, 1, 0) > 0  # tiny balances don't divide by zero
+
+
+def test_leaderboard_order_ties_and_rank():
+    async def body(db):
+        assert await db.candy_top(G) == []
+        assert await db.candy_rank(G, 1) is None
+        for uid, extra in ((1, 0), (2, 500), (3, 500), (4, -400)):
+            await db.candy_update(G, uid, candy=extra)
+        await db.candy_update(2, 99, candy=10_000)  # other guilds never leak in
+        top = await db.candy_top(G, 3)
+        # 2 and 3 tie on 1500; the earlier account ranks first. Limit is respected.
+        assert [r["user_id"] for r in top] == ["2", "3", "1"]
+        assert await db.candy_rank(G, 2) == (1, 4)
+        assert await db.candy_rank(G, 3) == (2, 4)
+        assert await db.candy_rank(G, 4) == (4, 4)
+
+    run_with_db(body)

@@ -28,6 +28,10 @@ MAX_SHIELD_HOURS = 720
 PARDON_COST = 1000
 FAILED_STEAL_FINE = 300
 DROP_RANGE = (1000, 5000)
+LEADERBOARD_SIZE = 10
+_MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
+# Render <@id> mentions as names without pinging anyone.
+_SAFE_MENTIONS = discord.AllowedMentions.none()
 MAX_AMOUNT = 1_000_000_000
 
 _RED = discord.Colour.red()
@@ -191,12 +195,37 @@ class CandyCog(commands.Cog):
         )
         await ctx.send(embed=self._profile_embed(target, row, title, _BLUE))
 
+    @candy.command(name="leaderboard", description="See the richest candy hoarders in the server.")
+    async def leaderboard(self, ctx: commands.Context):
+        if not await self._gate(ctx):
+            return
+        db, g = self.bot.db, ctx.guild.id
+        top = await db.candy_top(g, LEADERBOARD_SIZE)
+        if not top:
+            await ctx.send("Nobody has any candy yet. Be the first with `/candy work`!", ephemeral=True)
+            return
+        lines = []
+        for rank, r in enumerate(top, start=1):
+            extras = []
+            if r["multiplier"] > 1:
+                extras.append(f"{r['multiplier']}x")
+            if r["worker_count"]:
+                extras.append(f"{r['worker_count']} workers")
+            suffix = f" *({', '.join(extras)})*" if extras else ""
+            lines.append(f"{_MEDALS.get(rank, f'**{rank}.**')} <@{r['user_id']}> — {r['candy']:,} 🍬{suffix}")
+        embed = discord.Embed(title="🍬 Candy Leaderboard", description="\n".join(lines), colour=_BLUE)
+        mine = await db.candy_rank(g, ctx.author.id)
+        if mine and mine[0] > LEADERBOARD_SIZE:
+            embed.set_footer(text=f"Your rank: #{mine[0]} of {mine[1]}")
+        await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
+
     @candy.command(name="help", description="How the candy economy works.")
     async def help_cmd(self, ctx: commands.Context):
         if not await self._gate(ctx):
             return
         embed = discord.Embed(title="🍬 Candy event", colour=_BLUE)
         embed.description = (
+            "`leaderboard` — the richest members in the server\n\n"
             "**Earn**\n"
             f"`work` — mine gems every {WORK_COOLDOWN_S // 60} min ({WORK_RANGE[0]}-{WORK_RANGE[1]} x multiplier)\n"
             f"`daily` — claim every {DAILY_COOLDOWN_S // 3600}h ({DAILY_RANGE[0]}-{DAILY_RANGE[1]} x multiplier)\n"

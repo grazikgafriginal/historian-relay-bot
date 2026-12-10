@@ -2151,6 +2151,30 @@ class Database:
             await self._conn.commit()
             return cur.rowcount or 0
 
+    # ---- leaderboard ----
+
+    async def candy_top(self, guild_id: int, limit: int = 10) -> list[aiosqlite.Row]:
+        """Richest accounts first (ties broken by who got there first, i.e. rowid)."""
+        return await self.fetchall(
+            "SELECT user_id, candy, multiplier, worker_count FROM candy_users WHERE guild_id=? "
+            "ORDER BY candy DESC, rowid ASC LIMIT ?",
+            (str(guild_id), int(limit)),
+        )
+
+    async def candy_rank(self, guild_id: int, user_id: int) -> Optional[tuple[int, int]]:
+        """(1-based rank, total accounts) for a user, or None if they have no account."""
+        row = await self.fetchone(
+            "SELECT candy, rowid FROM candy_users WHERE guild_id=? AND user_id=?", (str(guild_id), str(user_id))
+        )
+        if row is None:
+            return None
+        ahead = await self.fetchone(
+            "SELECT COUNT(*) FROM candy_users WHERE guild_id=? AND (candy > ? OR (candy = ? AND rowid < ?))",
+            (str(guild_id), row["candy"], row["candy"], row["rowid"]),
+        )
+        total = await self.fetchone("SELECT COUNT(*) FROM candy_users WHERE guild_id=?", (str(guild_id),))
+        return int(ahead[0]) + 1, int(total[0])
+
     # ---- lottery ----
 
     async def candy_lottery_buy(self, guild_id: int, user_id: int, tickets: int) -> bool:
