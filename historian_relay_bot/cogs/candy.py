@@ -45,6 +45,7 @@ MAX_MULTIPLIER = 10
 #   Nth worker at 1x multiplier pays back in (base + step*(N-1)) / yield hours: #1 33h, #10 108h, #25 233h, #100 858h.
 WORKER_BASE_COST = 100  # the first worker
 WORKER_COST_STEP = 25  # every worker already owned adds this to the next one's price
+SECRET_CARD_NAME = "Secret Hitler"  # the daily drop that takes all of another player's workers (cogs/candy_secret.py)
 WORKER_YIELD = 20  # candy per worker per hour, x your multiplier (was 3, which made passive income a slow side dish)
 MAX_WORKERS = 100
 SHIELD_COST_PER_WORKER_HOUR = 5  # x (workers + 1) x hours
@@ -327,6 +328,8 @@ class CandyCog(commands.Cog):
         ]
         if detail:
             lines.append(lucky)
+            if row["secret_cards"]:
+                lines.append(f"Holding **{row['secret_cards']}** {SECRET_CARD_NAME} card(s): `/secret @member`")
         embed = discord.Embed(title=title, description="\n".join(lines), colour=colour)
         embed.set_thumbnail(url=member.display_avatar.url)
         if detail:
@@ -652,7 +655,8 @@ class CandyCog(commands.Cog):
                 "`steal @user <amount>` · risky: about a fifth of their candy is a coin flip\n"
                 f"`shield <hours>` · blocks thieves, (workers + 1) × {SHIELD_COST_PER_WORKER_HOUR} per hour\n"
                 f"`pardon` · wipes your steal attempts, {PARDON_COST} candy\n"
-                "`pay @user <amount>` · send candy"
+                "`pay @user <amount>` · send candy\n"
+                f"`/secret @user` · spend a {SECRET_CARD_NAME} card (one drops daily) to take all of their workers"
             ),
         )
         if getattr(self.bot.cfg, "CANDY_SHORTCUTS_ENABLED", True):

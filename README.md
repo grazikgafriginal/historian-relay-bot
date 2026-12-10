@@ -267,6 +267,23 @@ balance; `/candy help` explains it in Discord):
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
 
+### The daily card (`/secret`)
+Once a day a card called **Secret Hitler** (the name is `SECRET_CARD_NAME` in `cogs/candy.py`) drops in one of the
+`CANDY_DROP_CHANNEL_IDS` channels, at a time that changes every day (between 10:00 and 22:00 UTC). The first member to press
+**Take it** gets it; an unclaimed card vanishes after two hours. There is exactly one drop per day: it is recorded in the database,
+so a restart can neither skip it nor repeat it. No drop channels configured means no drops.
+
+- **Using it:** `/secret @member` (or `!secret`, `!sh`) spends one card to move **all of that member's workers to you**, announced in
+  the channel. You can hold at most 100 workers, so if the target has more than fits, only what fits is taken and the rest stays
+  with them (workers are never destroyed).
+- **What stops it:** a shield (the card is kept), a target with no workers, you already holding 100, or no card. It can't be
+  used on yourself or a bot. The card is only spent when the theft actually happens, and the whole move is one database step.
+- **Seeing it:** `/bal` shows "Holding N card(s)" when you have one. Managers can use `/secretdrop` to drop a card in the current
+  channel immediately (it doesn't count as the day's drop), which is handy for testing.
+
+Workers earn 20 candy an hour each, so a full set is a lot to lose: a shield is the defence, and `/candystats` will show if this
+is shifting the economy too much.
+
 ### Quick games: `/dice` and `/wheel`
 Two instant games, both with a bet of 10 to 100,000 candy and a picture of the result. Each is settled in one atomic step before
 anything is shown (the same one-step guarantee as blackjack), and they obey the same channel limits as the rest of the event.

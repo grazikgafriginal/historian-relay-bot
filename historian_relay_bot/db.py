@@ -152,6 +152,7 @@ class Database:
                 "blackjack_naturals": "INTEGER NOT NULL DEFAULT 0",
                 "blackjack_net": "INTEGER NOT NULL DEFAULT 0",
                 "minigame_net": "INTEGER NOT NULL DEFAULT 0",
+                "secret_cards": "INTEGER NOT NULL DEFAULT 0",
                 "welcomed": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
@@ -2158,6 +2159,71 @@ class Database:
                 row = await c2.fetchone()
             await self._conn.commit()
             return int(row["candy"])
+
+    # ---- the daily card ("Secret Hitler"): drop once a day, hold, spend to take all of another player's workers ----
+
+    async def candy_secret_mark_drop(self, guild_id: int, day: int) -> bool:
+        """Record that today's card has dropped. True only for the first caller of the day (so it can't drop twice)."""
+        async with self._lock:
+            cur = await self._conn.execute(
+                "INSERT OR IGNORE INTO candy_secret_drops(guild_id, day) VALUES (?, ?)", (str(guild_id), int(day))
+            )
+            await self._conn.commit()
+            return cur.rowcount == 1
+
+    async def candy_secret_dropped(self, guild_id: int, day: int) -> bool:
+        row = await self.fetchone("SELECT 1 FROM candy_secret_drops WHERE guild_id=? AND day=?", (str(guild_id), int(day)))
+        return row is not None
+
+    async def candy_secret_add(self, guild_id: int, user_id: int, n: int = 1) -> None:
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            await self._conn.execute(
+                "UPDATE candy_users SET secret_cards = secret_cards + ? WHERE guild_id=? AND user_id=?",
+                (n, str(guild_id), str(user_id)),
+            )
+            await self._conn.commit()
+
+    async def candy_secret_use(
+        self, guild_id: int, user_id: int, target_id: int, *, max_workers: int, now: int
+    ) -> tuple[str, int, int]:
+        """Spend one card to move the target's workers to the user, in one transaction. Returns (status, moved, target_left).
+
+        Statuses: "ok", "no_card", "no_target" (no account), "shielded", "no_workers" (nothing to take) or "full" (the user is
+        already at max_workers). Anything but "ok" changes nothing and keeps the card. The user can only hold `max_workers`, so
+        if the target has more than fits, only what fits is taken and the rest stays with the target."""
+        await self.candy_ensure(guild_id, user_id)
+        g, u, t = str(guild_id), str(user_id), str(target_id)
+        async with self._lock:
+            async def row(uid):
+                async with self._conn.execute(
+                    "SELECT worker_count, secret_cards, shield_until FROM candy_users WHERE guild_id=? AND user_id=?", (g, uid)
+                ) as cur:
+                    return await cur.fetchone()
+
+            me, them = await row(u), await row(t)
+            if me is None or me["secret_cards"] < 1:
+                return "no_card", 0, 0
+            if them is None:
+                return "no_target", 0, 0
+            if them["shield_until"] > now:
+                return "shielded", 0, int(them["worker_count"])
+            if them["worker_count"] < 1:
+                return "no_workers", 0, 0
+            room = max_workers - int(me["worker_count"])
+            if room < 1:
+                return "full", 0, int(them["worker_count"])
+            moved = min(room, int(them["worker_count"]))
+            await self._conn.execute(
+                "UPDATE candy_users SET worker_count = worker_count + ?, secret_cards = secret_cards - 1 "
+                "WHERE guild_id=? AND user_id=?", (moved, g, u),
+            )
+            await self._conn.execute(
+                "UPDATE candy_users SET worker_count = worker_count - ?, stolen_from = stolen_from + 1 "
+                "WHERE guild_id=? AND user_id=?", (moved, g, t),
+            )
+            await self._conn.commit()
+            return "ok", moved, int(them["worker_count"]) - moved
 
     async def candy_transfer(self, guild_id: int, from_user: int, to_user: int, amount: int) -> bool:
         """Move candy between accounts atomically. False if the sender can't cover it."""

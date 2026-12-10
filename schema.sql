@@ -110,6 +110,7 @@ CREATE TABLE IF NOT EXISTS guessyear_stats (
   blackjack_naturals INTEGER NOT NULL DEFAULT 0,
   blackjack_net INTEGER NOT NULL DEFAULT 0,       -- lifetime blackjack profit, the blackjack leaderboard
   minigame_net INTEGER NOT NULL DEFAULT 0,        -- lifetime profit from /dice and /wheel
+  secret_cards INTEGER NOT NULL DEFAULT 0,        -- unused daily-drop cards (steal all of someone's workers)
   welcomed INTEGER NOT NULL DEFAULT 0,            -- 1 once the player has been shown the one-time welcome guide
   total_distance INTEGER NOT NULL DEFAULT 0,
   duel_wins INTEGER NOT NULL DEFAULT 0,
@@ -358,6 +359,13 @@ CREATE TABLE IF NOT EXISTS candy_users (
   last_daily_ts INTEGER,
 
   PRIMARY KEY (guild_id, user_id)
+);
+
+-- One row per guild per UTC day on which the daily card has dropped, so it drops exactly once a day, restarts included.
+CREATE TABLE IF NOT EXISTS candy_secret_drops (
+  guild_id TEXT NOT NULL,
+  day INTEGER NOT NULL,
+  PRIMARY KEY (guild_id, day)
 );
 
 -- The lottery pot is derived from tickets (TICKET_PRICE candy each), so there is no separate pot row.
