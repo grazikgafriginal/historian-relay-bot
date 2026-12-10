@@ -274,9 +274,9 @@ overall), and the richest five. Use it to see whether the economy is inflating b
 
 ### Short commands
 The everyday commands are top-level, as slash or `!` commands: `work`, `daily` (`!claim` works too), `bal`, `flip`, `pay`,
-`steal`, `shop`, `buy`, `top`, `inv`, `hire` and `upgrade`. In the slash menu each is listed **once**, under its short name: the
+`steal`, `shop`, `buy`, `top`, `inv`, `hire`, `upgrade` and, for server managers, `grant` (`!give`). In the slash menu each is listed **once**, under its short name: the
 long `/candy work`-style duplicates are removed. The rarer ones stay under `/candy` (`goals`, `help`, `ticket`, `pot`, `shield`,
-`pardon` and the manager commands). The `!` side is unchanged and accepts the long names as aliases (`!candy work`, `!balance`,
+`pardon` and the other manager commands). The `!` side is unchanged and accepts the long names as aliases (`!candy work`, `!balance`,
 `!coinflip`/`!cf`, `!leaderboard`/`!lb`, `!inventory`, `!buy_worker`, `!blackjack`). GuessYear's daily challenge is
 `!dailyguess` / `!dg`. Set `CANDY_SHORTCUTS_ENABLED=false` to turn the short forms off (the long `/candy ...` entries then
 come back), for example if another bot in the server answers the same `!` words; the hints in cards will still name the short

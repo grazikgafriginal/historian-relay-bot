@@ -84,3 +84,20 @@ def test_channel_restrictions_still_apply_through_a_shortcut():
         assert await db.candy_get(1, 1, create=False) is None             # nothing was earned or even created
 
     scenario(body)
+
+
+def test_grant_gives_free_candy_to_managers_only():
+    async def body(db):
+        cog, ctx, sent = build(db)
+        short = candy_shortcuts.CandyShortcuts(types.SimpleNamespace(get_cog=lambda name: cog))
+        await db.candy_get(1, 2)
+        await short.grant.callback(short, ctx, member(2), 500)              # an ordinary member
+        assert sent[-1][2] == "Only server managers can use this command." and sent[-1][1] is True
+        assert int((await db.candy_get(1, 2))["candy"]) == START               # nothing was given
+
+        ctx.author.guild_permissions = types.SimpleNamespace(manage_guild=True)
+        await short.grant.callback(short, ctx, member(2), 500)
+        assert int((await db.candy_get(1, 2))["candy"]) == START + 500
+        assert "Granted 500 candy to P2" in sent[-1][0].title
+
+    scenario(body)

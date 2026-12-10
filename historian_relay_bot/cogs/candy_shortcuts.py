@@ -19,7 +19,7 @@ from .candy import MAX_AMOUNT, MAX_WORKERS, CandyCog
 
 
 # `/candy <name>` slash entries that a shortcut replaces. Only the slash side goes: `!candy work` etc. keep working.
-_DUPLICATES = ("balance", "work", "daily", "hire", "upgrade", "flip", "pay", "steal", "shop", "buy", "top", "inv")
+_DUPLICATES = ("balance", "work", "daily", "hire", "upgrade", "flip", "pay", "steal", "shop", "buy", "top", "inv", "grant")
 
 
 class CandyShortcuts(commands.Cog):
@@ -100,6 +100,13 @@ class CandyShortcuts(commands.Cog):
     @buy.autocomplete("item")
     async def _buy_autocomplete(self, interaction: discord.Interaction, current: str):
         return await self._candy()._item_autocomplete(interaction, current)
+
+    @commands.hybrid_command(name="grant", aliases=["give"], description="(Server managers) Give a member free candy.")
+    @app_commands.default_permissions(manage_guild=True)   # hidden from everyone else in the slash menu; the command checks again
+    @commands.guild_only()
+    async def grant(self, ctx: commands.Context, member: discord.Member, amount: commands.Range[int, 1, MAX_AMOUNT]):
+        c = self._candy()
+        await c.grant.callback(c, ctx, member, amount)
 
     @commands.hybrid_command(name="inv", aliases=["inventory"], description="See what you've bought from the shop.")
     @commands.guild_only()
