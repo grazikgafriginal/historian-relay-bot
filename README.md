@@ -374,7 +374,7 @@ simultaneous commands can't overspend or push anyone negative.
 
 1. **Challenge.** Post a challenge to one member, or leave `opponent` empty for an open one anyone can accept.
    Your stake is held in escrow straight away. Nobody accepts within 2 minutes (or you press Cancel) and you're refunded.
-2. **Betting window (30s).** Once someone accepts, **spectators** press *Bet on <player>*, enter an amount, and their bet is
+2. **Betting window (15s).** Once someone accepts, **spectators** press *Bet on <player>*, enter an amount, and their bet is
    escrowed. Betting closes **before the first throw**, so nobody can bet on a known result. Players can't bet on their own
    match, a spectator can only back one side, and total spectator bets are capped at 2× the stake each.
 3. **Best of 3.** First to 2 round wins. Each round both players pick with buttons and **only you see your own pick**;

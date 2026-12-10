@@ -37,7 +37,7 @@ log = logging.getLogger("historian_relay.candy_rps")
 
 # --- Tunables (module-level so tests can shrink the timers) ---
 LOBBY_TIMEOUT_S = 120  # how long an unanswered challenge stays open
-BET_WINDOW_S = 30  # spectators can bet during this window, before the first throw
+BET_WINDOW_S = 15  # spectators can bet during this window, before the first throw
 ROUND_TIMEOUT_S = 45  # a player who hasn't picked by then forfeits
 ROUND_REVEAL_S = 3  # pause showing a round's result before the next one
 # Private one-line replies to button clicks clear themselves, so a match doesn't leave a trail of "Locked in" messages.
