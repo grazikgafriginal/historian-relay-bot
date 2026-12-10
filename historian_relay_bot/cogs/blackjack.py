@@ -86,17 +86,17 @@ class _GameView(discord.ui.View):
         super().__init__(timeout=None)  # the game runs its own idle timer
         self.game = game
         rnd, hand = game.round, game.round.current
-        hit = discord.ui.Button(label="Hit", style=discord.ButtonStyle.primary)
-        stand = discord.ui.Button(label="Stand", style=discord.ButtonStyle.secondary)
+        hit = discord.ui.Button(label="Hit", emoji="➕", style=discord.ButtonStyle.primary)
+        stand = discord.ui.Button(label="Stand", emoji="✋", style=discord.ButtonStyle.secondary)
         hit.callback, stand.callback = game.on_hit, game.on_stand
         self.add_item(hit)
         self.add_item(stand)
         if rnd.can_double():
-            double = discord.ui.Button(label=f"Double Down (+{hand.stake:,})", style=discord.ButtonStyle.success)
+            double = discord.ui.Button(label=f"Double Down (+{hand.stake:,})", emoji="💰", style=discord.ButtonStyle.success)
             double.callback = game.on_double
             self.add_item(double)
         if rnd.can_split():
-            split = discord.ui.Button(label=f"Split (+{hand.stake:,})", style=discord.ButtonStyle.success)
+            split = discord.ui.Button(label=f"Split (+{hand.stake:,})", emoji="✂️", style=discord.ButtonStyle.success)
             split.callback = game.on_split
             self.add_item(split)
 
@@ -288,50 +288,54 @@ class BlackjackGame:
     # ------------------------------------------------------------------ button handlers
 
     async def _too_late(self, interaction: discord.Interaction) -> None:
-        await interaction.response.send_message("This hand is already finished.", ephemeral=True)
+        await interaction.followup.send("This hand is already finished.", ephemeral=True)
+
+    # Every handler acknowledges the click FIRST, before waiting for the table lock or touching the database. Discord gives
+    # three seconds to answer; a click that queued behind the dealer's animation (which holds the lock) used to miss that
+    # window and showed "The application did not respond". Replies after the acknowledgement go out as follow-ups.
 
     async def on_hit(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
         async with self.lock:
             if self.done:
                 return await self._too_late(interaction)
-            await interaction.response.defer()
             self.round.hit()
             await self._continue()
 
     async def on_stand(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
         async with self.lock:
             if self.done:
                 return await self._too_late(interaction)
-            await interaction.response.defer()
             self.round.stand()
             await self._continue()
 
     async def on_double(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
         async with self.lock:
             if self.done:
                 return await self._too_late(interaction)
             if not self.round.can_double():
-                return await interaction.response.send_message("You can only double down on the first move of a hand.", ephemeral=True)
+                return await interaction.followup.send("You can only double down on the first move of a hand.", ephemeral=True)
             cost = self.round.current.stake  # the extra stake equals this hand's stake
             if await self.db.candy_bj_add_stake(self.hand_id, cost) is None:
                 have = int((await self.db.candy_get(self.guild_id, self.user.id))["candy"])
-                return await interaction.response.send_message(need_more(have, cost, "to double down"), ephemeral=True)
-            await interaction.response.defer()
+                return await interaction.followup.send(need_more(have, cost, "to double down"), ephemeral=True)
             self.round.double()  # exactly one more card, then this hand stands
             await self._continue()
 
     async def on_split(self, interaction: discord.Interaction) -> None:
+        await interaction.response.defer()
         async with self.lock:
             if self.done:
                 return await self._too_late(interaction)
             if not self.round.can_split():
-                return await interaction.response.send_message(
+                return await interaction.followup.send(
                     "You can only split a pair on your first move, and only once.", ephemeral=True)
             cost = self.round.current.stake  # the second hand gets a stake equal to the first
             if await self.db.candy_bj_add_stake(self.hand_id, cost) is None:
                 have = int((await self.db.candy_get(self.guild_id, self.user.id))["candy"])
-                return await interaction.response.send_message(need_more(have, cost, "to split"), ephemeral=True)
-            await interaction.response.defer()
+                return await interaction.followup.send(need_more(have, cost, "to split"), ephemeral=True)
             self.round.split()
             await self._continue()
 

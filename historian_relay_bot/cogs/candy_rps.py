@@ -71,7 +71,7 @@ class _LobbyView(discord.ui.View):
         super().__init__(timeout=None)
         self.match = match
 
-    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Accept", emoji="⚔️", style=discord.ButtonStyle.success)
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.match.on_accept(interaction)
 
@@ -96,7 +96,7 @@ class _BetView(discord.ui.View):
         super().__init__(timeout=None)
         for player in match.players:
             button = discord.ui.Button(
-                label=f"Bet on {player.display_name}"[:80], style=discord.ButtonStyle.primary
+                label=f"Bet on {player.display_name}"[:80], emoji="🎟️", style=discord.ButtonStyle.primary
             )
             button.callback = self._make_callback(match, player)
             self.add_item(button)

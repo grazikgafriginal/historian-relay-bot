@@ -51,7 +51,12 @@ def member(uid):
 
 
 def click(user):
-    return types.SimpleNamespace(user=user, guild_id=G, response=FakeResponse())
+    response = FakeResponse()
+
+    async def followup_send(content=None, **kw):          # replies sent after the click was acknowledged
+        response.sent.append(content)
+
+    return types.SimpleNamespace(user=user, guild_id=G, response=response, followup=types.SimpleNamespace(send=followup_send))
 
 
 class Ctx:
@@ -562,5 +567,25 @@ def test_a_restart_in_the_middle_of_a_split_returns_both_stakes():
         assert await bal(db, 1) == START
         await game.on_stand(click(u))                                    # a late press pays nothing
         assert await bal(db, 1) == START
+
+    scenario(body)
+
+
+def test_a_click_is_acknowledged_at_once_even_while_the_table_is_busy():
+    """Discord gives 3 seconds to answer a click. One that waited behind the dealer's animation used to miss that and showed
+    'The application did not respond', so every handler must acknowledge before it waits for the table lock."""
+    async def body(db, cog):
+        u = member(1)
+        game, ctx = await deal(cog, u, "10♠ 6♥ 5♦ 7♣ 9♠ 4♠")
+        for handler in (game.on_hit, game.on_stand, game.on_double):
+            game_ix = click(u)
+            await game.lock.acquire()                              # the table is busy (e.g. mid-animation)
+            task = asyncio.create_task(handler(game_ix))
+            await asyncio.sleep(0.05)
+            assert game_ix.response.deferred is True and not task.done()   # answered already, still waiting its turn
+            game.lock.release()
+            await task
+            if game.done:
+                break
 
     scenario(body)
