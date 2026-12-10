@@ -2,7 +2,7 @@
 
 House rules (kept deliberately simple, and priced so the player is a small underdog; see tests/test_blackjack_rules.py):
   * a fresh, freshly shuffled 6-deck shoe for every hand, so counting cards is pointless
-  * a natural blackjack (an ace and a ten-value card as the first two cards) pays 8:5
+  * a natural blackjack (an ace and a ten-value card as the first two cards) pays 7:4
   * the dealer checks for a natural first and stands on every 17 (soft 17 included)
   * the player may Hit, Stand, or Double Down on the first two cards of a hand (one card, then stand; any total)
   * a pair (two cards of the same value, so a K and a Q count) can be split once into two hands, each with its own
@@ -20,11 +20,11 @@ SUITS = ("♠", "♥", "♦", "♣")
 RANKS = ("A", "2", "3", "4", "5", "6", "7", "8", "9", "10", "J", "Q", "K")
 DECKS = 6
 DEALER_STANDS_ON = 17
-# A natural pays 8:5 rather than the casino 3:2. With these rules (6 decks, dealer stands on every 17, double after split)
-# 3:2 leaves the player about 0.4-0.6% behind; 8:5 brings the game to break-even (simulated at -0.01% +-0.26% per candy
-# wagered with basic strategy), so players win about as often as the game takes. Do not go to 7:4 or better: that is a
-# money machine for anyone who plays basic strategy.
-NATURAL_PAYOUT_NUM, NATURAL_PAYOUT_DEN = 8, 5
+# A natural pays 7:4 rather than the casino 3:2, a deliberately player-friendly table for the event. With these rules
+# (6 decks, dealer stands on every 17, double after split) simulated basic strategy gives: 3:2 about -0.4% per candy
+# wagered, 8:5 about 0%, 7:4 about +0.6% (+-0.27%). So a player who plays basic strategy slowly *gains* candy; casual
+# players still lose a little. Because there is no cooldown, lower MAX_BET or go back to 8:5 if the economy inflates.
+NATURAL_PAYOUT_NUM, NATURAL_PAYOUT_DEN = 7, 4
 NATURAL_LABEL = f"{NATURAL_PAYOUT_NUM} to {NATURAL_PAYOUT_DEN}"
 
 

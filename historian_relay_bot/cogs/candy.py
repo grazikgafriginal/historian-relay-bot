@@ -635,7 +635,7 @@ class CandyCog(commands.Cog):
                 f"`coinflip <amount>` · {COINFLIP_WIN_CHANCE:.0%} to double, 1 win in {JACKPOT_ODDS} is a {JACKPOT_MULT}x jackpot; "
                 f"a daily +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
                 f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
-                "`/bj <bet>` · play the dealer, blackjack pays 8:5\n"
+                "`/bj <bet>` · play the dealer, blackjack pays 7:4\n"
                 "`/rps <bet> [@user]` · rock-paper-scissors duels"
             ),
         )

@@ -433,7 +433,7 @@ group is close to Discord's 25-subcommand limit) and follows the candy channel r
   hand's stake doubles, then it stands) and **Split** (see below). Reaching 21 or busting ends a hand. Only the player can press the buttons, and a hand left
   alone for 60 seconds stands automatically. When you stand, the dealer's hole card is turned over and each draw is dealt onto
   the table one card at a time.
-- **Rules.** A fresh shuffled 6-deck shoe for every hand (so counting cards is pointless). A natural blackjack pays **8:5**
+- **Rules.** A fresh shuffled 6-deck shoe for every hand (so counting cards is pointless). A natural blackjack pays **7:4**
   (better than the casino 3:2; an odd stake rounds the fraction down). The dealer checks for a natural first and stands on every 17, soft 17 included.
   A tie returns your stake. No insurance or surrender, which keeps it quick to play in a chat channel.
 - **Splitting.** When your first two cards are a pair (the same value, so a K and a Q count) a **Split (+stake)** button
@@ -443,13 +443,14 @@ group is close to Discord's 25-subcommand limit) and follows the candy channel r
   and then stand**, and a 21 on a split hand is just 21, paying 1:1 rather than the natural bonus. Each hand is
   judged against the dealer on its own, and the result card lists every hand with the net total. If you can't afford the second
   stake the button just tells you so and the hand carries on.
-- **The odds are fair.** With full basic strategy (including when to split) the player breaks even: measured over 150,000
-  simulated rounds at **-0.01% ±0.26%** of what they bet (a plain 3:2 natural left players about 0.4-0.6% behind, which showed
-  up as streaks of losses). A player wins about 43% of hands, loses 48% and pushes 9%, so losing four in a row happens in roughly
-  1 hand in 30; that is normal variance, not rigging. Casual players who don't play perfect strategy still lose a little, which
-  keeps blackjack a mild candy sink. Don't raise the natural to 7:4 or more: that makes it beatable, and there's no cooldown to
-  stop someone farming it. Cheap seeded versions of the simulation run in the test suite (`test_blackjack_rules.py`) so a rule
-  change that made the table clearly beatable would fail.
+- **The table favours the player slightly.** With full basic strategy (including when to split) a player gains about **+0.6%**
+  of what they bet (+-0.27%, 150,000 simulated rounds) because a natural pays 7:4. For comparison, 3:2 left players about 0.4% behind
+  and 8:5 was break-even. A player wins about 43% of hands, loses 48% and pushes 9%, so losing four in a row happens in roughly
+  1 hand in 30; that is normal variance. Casual players who don't play perfect strategy still lose a little. **Because there is
+  no cooldown, a strategy player can grind candy out of this table.** If the economy inflates (see `/candystats`), drop
+  `NATURAL_PAYOUT_NUM/DEN` in `utils/blackjack.py` back to 8:5 for a fair game, or lower `MAX_BET` in `cogs/blackjack.py`. Cheap
+  seeded versions of the simulation run in the test suite (`test_blackjack_rules.py`) so a rule change that made the table
+  *clearly* beatable would fail.
 - **Money safety.** The stake leaves your balance in one atomic step when the hand starts and sits in an open-hand table
   (a double down or a split takes its extra stake the same way and grows the same open hand, so a split round is still one
   record). The round is then **decided and paid before the dealer's cards are animated**, in one transaction that also deletes

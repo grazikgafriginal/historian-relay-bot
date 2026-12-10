@@ -208,16 +208,16 @@ def test_reaching_21_stands_automatically():
     scenario(body)
 
 
-def test_a_natural_blackjack_pays_eight_to_five_immediately():
+def test_a_natural_blackjack_pays_seven_to_four_immediately():
     async def body(db, cog):
         u = member(1)
         game, ctx = await deal(cog, u, "A♠ 9♥ K♦ 7♣")
         assert ctx.sent[0][1]["view"] is None                       # no buttons: nothing left to decide
-        assert await bal(db, 1) == START + 160                         # 8:5 on a 100 bet
+        assert await bal(db, 1) == START + 175                         # 7:4 on a 100 bet
         final = ctx.msg.last()
         assert "Blackjack" in fields(final)["Result"] and final.colour == discord.Colour.gold()
         row = await db.candy_get(G, 1)
-        assert (row["blackjack_naturals"], row["blackjack_net"]) == (1, 160)
+        assert (row["blackjack_naturals"], row["blackjack_net"]) == (1, 175)
         assert cog._busy == set()
 
     scenario(body)

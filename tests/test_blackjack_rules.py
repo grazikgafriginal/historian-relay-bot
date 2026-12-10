@@ -59,8 +59,8 @@ def test_every_outcome_and_its_exact_payout():
         res = resolve(stake, hand(player), hand(dealer), doubled=doubled)
         return res.outcome, res.payout, res.profit
 
-    assert r("A♠ K♥", "10♠ 8♥") == ("blackjack", 260, 160)           # 8:5
-    assert r("A♠ K♥", "9♠ 6♥ 6♦") == ("blackjack", 260, 160)         # dealer making 21 with 3 cards doesn't tie it
+    assert r("A♠ K♥", "10♠ 8♥") == ("blackjack", 275, 175)           # 7:4
+    assert r("A♠ K♥", "9♠ 6♥ 6♦") == ("blackjack", 275, 175)         # dealer making 21 with 3 cards doesn't tie it
     assert r("A♠ K♥", "A♦ Q♣") == ("push", 100, 0)                   # both naturals
     assert r("10♠ 9♥", "A♦ Q♣") == ("lose", 0, -100)                 # dealer natural beats a plain 19
     assert r("7♠ 7♥ 7♦", "A♦ Q♣") == ("lose", 0, -100)               # ...and a three-card 21
@@ -75,13 +75,13 @@ def test_every_outcome_and_its_exact_payout():
     assert r("5♠ 6♥ K♦", "10♦ 8♣", stake=200, doubled=True) == ("win", 400, 200)
     assert r("A♠ K♥", "10♦ 8♣", stake=200, doubled=True) == ("win", 400, 200)
     # an odd stake rounds the half candy of a natural down
-    assert r("A♠ K♥", "10♦ 8♣", stake=15) == ("blackjack", 39, 24)
+    assert r("A♠ K♥", "10♦ 8♣", stake=15) == ("blackjack", 41, 26)
 
 
 def test_a_player_using_sensible_strategy_is_the_underdog():
     """Cheap, seeded guard against a rule change that would make the table beatable. (A 500k-hand run of the same
-    strategy measured the player at -0.83% per candy wagered, ±0.16% with a 3:2 natural; with the 8:5 natural the full basic
-    strategy including splits measured -0.01% ±0.26%, i.e. a fair game. This smaller run only catches gross errors, such as
+    strategy measured the player at -0.83% per candy wagered, ±0.16% with a 3:2 natural; with the 7:4 natural the full basic
+    strategy including splits measured about +0.6% ±0.27% for the player (8:5 was -0.01%). This smaller run only catches gross errors, such as
     a rule change that makes the table clearly beatable.)"""
     def strategy(player, up, can_double):
         t, soft = hand_value(player)
@@ -257,7 +257,7 @@ def test_random_play_always_conserves_stakes_and_payouts():
         assert sum(x.stake for x in results) == r.total_stake == sum(h.stake for h in r.hands)
         assert len(r.hands) in (1, 2)
         for h, x in zip(r.hands, results):
-            assert x.payout in (0, h.stake, 2 * h.stake, h.stake + h.stake * 8 // 5)
+            assert x.payout in (0, h.stake, 2 * h.stake, h.stake + h.stake * 7 // 4)
             if len(r.hands) == 2:
                 assert x.outcome != "blackjack"           # never on a split hand
             assert h.stood and (h.total <= 21 or x.outcome == "bust")
