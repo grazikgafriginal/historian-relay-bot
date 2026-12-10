@@ -307,6 +307,7 @@ Config (env or `CONFIG_JSON`; the channel lists are comma-separated ids):
 - `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops.
 - `CANDY_SHOP_LOG_CHANNEL_ID` (optional) — channel that gets a message for every shop purchase.
 - `CANDY_RPS_LOG_CHANNEL_ID` (optional) — moderator log for rock-paper-scissors matches (see below).
+- `CANDY_RPS_MAX_PAIR_MATCHES` (default `5`, `0` = no limit) — most `/rps` matches the same two players may play against each other within 24 hours (see below).
 
 Deploying this adds a few columns to the existing candy tables automatically (existing balances, workers and shop
 items are untouched).
@@ -359,3 +360,15 @@ log flags what looks suspicious, and the embed turns orange:
 
 These are prompts to look, not verdicts; plenty of friends legitimately rematch. The thresholds are constants at the top of
 `candy_rps.py`.
+
+**Looking a player up:** `/rpslog user:@member [against:@other]` (or `!rpslog @member`) is for server managers (Manage Server)
+and answers privately. It shows the player's win-loss record and net candy, who they've played most over the last 7 days (with the
+raw ids), and their last 10 matches (newest first, with the stake, the spectator crowd and forfeits). Add `against:` to see only
+the matches between two specific people, which is the quickest way to check a 🔁 flag. Per-match details are recorded from the
+moment the audit log was added; earlier matches only count in the record.
+
+**Hard limit against staged matches:** the same two players can play at most `CANDY_RPS_MAX_PAIR_MATCHES` (default 5) matches
+against each other per rolling 24 hours. The limit is checked when someone challenges a specific member and again when an open
+challenge is accepted, so nobody is charged for a match that can't happen, and anyone else can still take the challenge. Only
+matches played to a result count, never refunded ones. Set it to `0` to turn the limit off. It sits above the 🔁 flag (3 matches)
+on purpose: the flag shows moderators what's happening before the limit starts blocking friends who just like to rematch.

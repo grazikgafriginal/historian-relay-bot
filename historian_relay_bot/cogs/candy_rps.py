@@ -52,6 +52,8 @@ MAX_AMOUNT = 1_000_000_000
 REPEAT_PAIR_WINDOW_S = 24 * 3600  # "the same two players keep meeting" is the classic sign of a staged match...
 REPEAT_PAIR_FLAG = 3  # ...so flag it once they've played this many matches within the window
 BIG_POOL_FLAG_X = 5  # flag when spectators wagered at least this many times the players' stake
+DEFAULT_MAX_PAIR_MATCHES = 5  # hard limit per pair per REPEAT_PAIR_WINDOW_S; CANDY_RPS_MAX_PAIR_MATCHES overrides (0 = off)
+HISTORY_SHOWN = 10  # matches listed by /rpslog
 
 _NO_MENTIONS = discord.AllowedMentions.none()
 _BLUE = discord.Colour.blue()
@@ -469,6 +471,11 @@ class RPSMatch:
         if not self.cog._claim(self.guild_id, user.id):
             return await send("You're already in a match. Finish it first.", ephemeral=True)
         self._accepting = True  # no await between the check above and this line
+        problem = await self.cog.pair_limit_problem(self.guild_id, self.challenger.id, user.id)
+        if problem:
+            self._accepting = False
+            self.cog._release(self.guild_id, user.id)
+            return await send(problem, ephemeral=True)
         status = await self.db.candy_rps_escrow(self.guild_id, self.match_id, user.id, self.bet, kind="player")
         if status != "ok":
             self._accepting = False
@@ -590,6 +597,29 @@ class RPSCog(commands.Cog):
         for p in match.players:
             self._release(match.guild_id, p.id)
 
+    # -- anti-fixing limit --
+
+    def max_pair_matches(self) -> int:
+        cfg = getattr(self.bot, "cfg", None)
+        value = getattr(cfg, "CANDY_RPS_MAX_PAIR_MATCHES", None)
+        return DEFAULT_MAX_PAIR_MATCHES if value is None else max(0, int(value))
+
+    async def pair_limit_problem(self, guild_id: int, user_a: int, user_b: int) -> Optional[str]:
+        """A message if these two have already played the most matches against each other allowed in the window.
+
+        Staging results between two accounts is the main way to abuse this game, and a hard cap makes it slow and
+        obvious instead of free. Only matches played to a result count (refunded ones never touched anyone's balance).
+        """
+        limit = self.max_pair_matches()
+        if limit <= 0:
+            return None
+        since = int(time.time()) - REPEAT_PAIR_WINDOW_S
+        played = await self.bot.db.candy_rps_pair_count(guild_id, user_a, user_b, since)
+        if played < limit:
+            return None
+        return (f"You two have already played {played} matches against each other in the last "
+                f"{REPEAT_PAIR_WINDOW_S // 3600} hours (the limit is {limit}). Try someone else, or come back later.")
+
     # -- command --
 
     @commands.hybrid_command(
@@ -609,6 +639,10 @@ class RPSCog(commands.Cog):
             return await ctx.send(f"The minimum bet is {MIN_BET} candy.", ephemeral=True)
         if opponent is not None and (opponent.id == user.id or opponent.bot):
             return await ctx.send("Pick another human to challenge, or leave `opponent` empty for an open challenge.", ephemeral=True)
+        if opponent is not None:  # an open challenge is checked again when somebody accepts it
+            problem = await self.pair_limit_problem(ctx.guild.id, user.id, opponent.id)
+            if problem:
+                return await ctx.send(problem, ephemeral=True)
         if not self._claim(ctx.guild.id, user.id):
             return await ctx.send("You're already in a match. Finish it first.", ephemeral=True)
 
@@ -629,6 +663,59 @@ class RPSCog(commands.Cog):
             raise
         self._matches[match.match_id] = match
         match.task = asyncio.create_task(match.run())
+
+    # -- moderator lookup --
+
+    @commands.hybrid_command(
+        name="rpslog", description="(Server managers) A player's recent rock-paper-scissors matches and who they play most."
+    )
+    @app_commands.describe(
+        user="The player to look up",
+        against="Optional: only show matches between the player and this second member",
+    )
+    @commands.guild_only()
+    async def rpslog(self, ctx: commands.Context, user: discord.Member, against: Optional[discord.Member] = None):
+        if not ctx.author.guild_permissions.manage_guild:
+            return await ctx.send("Only server managers can use this command.", ephemeral=True)
+        db, gid = self.bot.db, ctx.guild.id
+        now = int(time.time())
+        rows = await db.candy_rps_history(gid, user.id, HISTORY_SHOWN, other_id=against.id if against else None)
+        acct = await db.candy_get(gid, user.id)
+
+        def name(uid: str) -> str:
+            return f"<@{uid}>"
+
+        title = f"🧾 RPS history: {user.display_name}" + (f" vs {against.display_name}" if against else "")
+        embed = discord.Embed(title=title, colour=_BLUE)
+        wins, losses = acct["rps_wins"], acct["rps_losses"]
+        embed.add_field(
+            name="Record",
+            value=f"{wins}W-{losses}L · net {acct['rps_net']:+,} candy" if wins + losses else "No matches played yet.",
+            inline=False,
+        )
+        if against is None:
+            week = await db.candy_rps_top_opponents(gid, user.id, now - 7 * 24 * 3600, 5)
+            if week:
+                embed.add_field(
+                    name="Most-played opponents (7 days)",
+                    value="\n".join(f"{name(r['opponent'])} (`{r['opponent']}`): {r['matches']} matches, {r['wins']} won by {user.display_name}" for r in week),
+                    inline=False,
+                )
+        if rows:
+            lines = []
+            for r in rows:
+                won = r["winner_id"] == str(user.id)
+                other = r["loser_id"] if won else r["winner_id"]
+                extra = f" · crowd {r['spectator_total']:,}" if r["spectator_total"] else ""
+                forfeit = " · forfeit" if r["outcome"] == "forfeit" else ""
+                lines.append(
+                    f"{'🏆' if won else '💀'} <t:{r['finished_at']}:R> vs {name(other)} · stake {r['stake']:,}{extra}{forfeit}"
+                )
+            embed.add_field(name=f"Last {len(rows)} matches", value="\n".join(lines)[:1000], inline=False)
+        elif wins + losses:
+            embed.add_field(name="Matches", value="Nothing recorded between these two yet.", inline=False)
+        embed.set_footer(text="Match details are only recorded from when the audit log was added; older matches only count in the record.")
+        await ctx.send(embed=embed, ephemeral=True, allowed_mentions=_NO_MENTIONS)
 
 
 async def setup(bot):

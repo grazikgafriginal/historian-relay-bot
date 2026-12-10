@@ -508,3 +508,141 @@ def test_a_broken_log_channel_never_affects_the_match_or_the_payout():
         assert cog._busy == set() and cog._matches == {}
 
     logged_scenario(body, channel=LogChannel(fail=True))
+
+
+# ---------------------------------------------------------------- anti-fixing limit and /rpslog
+
+
+def limited_scenario(body, *, max_pair=None):
+    """scenario() with a bot config, so the per-pair match limit can be set (None keeps the built-in default)."""
+    async def runner():
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(str(Path(tmp) / "t.db"))
+            await db.connect()
+            await db.init_schema(SCHEMA)
+            try:
+                cfg = types.SimpleNamespace(CANDY_RPS_MAX_PAIR_MATCHES=max_pair)
+                cog = RPSCog(types.SimpleNamespace(db=db, get_cog=lambda name: None, cfg=cfg))
+                await body(db, cog)
+                await cog.cog_unload()
+            finally:
+                await db.close()
+
+    asyncio.run(runner())
+
+
+def test_the_same_two_players_are_capped_per_day_when_challenging_and_accepting():
+    async def body(db, cog):
+        for _ in range(5):  # the default limit is 5 matches per pair per day
+            await play_match(cog, 1, 2, "rock", "rock", bet=10)
+        before = [await bal(db, u) for u in (1, 2, 3)]
+
+        # a direct challenge is refused up front, and takes nothing
+        ctx = Ctx(member(1))
+        await cog.rps.callback(cog, ctx, 10, member(2))
+        assert "already played 5 matches" in ctx.sent[0][0] and "limit is 5" in ctx.sent[0][0]
+        assert cog._matches == {} and cog._busy == set()
+
+        # an open challenge is refused when that same opponent tries to accept it, and they stay free to play others
+        match, _ = await start(cog, member(1), bet=10)
+        ix = click(member(2))
+        await match.on_accept(ix)
+        assert "limit is 5" in ix.response.sent[0]
+        assert match.opponent is None and not match._accepting
+        assert (1, 2) not in cog._busy and (G, 2) not in cog._busy
+        assert await bal(db, 2) == before[1]  # the would-be opponent was not charged
+
+        await match.on_accept(click(member(3)))  # somebody else can take the very same challenge
+        await until(lambda: match.task.done() is False and match.phase == "betting")
+        assert match.opponent.id == 3
+        await until(lambda: match.accepting_moves)
+        await match.on_move(click(member(1)), "rock")
+        await match.on_move(click(member(3)), "scissors")
+        await until(lambda: match.task.done())
+        assert await bal(db, 1) > before[0] - 10
+
+    limited_scenario(body)
+
+
+def test_the_pair_limit_is_configurable_and_zero_turns_it_off():
+    async def body(db, cog):
+        for _ in range(7):
+            await play_match(cog, 1, 2, "rock", "rock", bet=10)  # 7 > the default 5, but the limit is off
+        assert await cog.pair_limit_problem(G, 1, 2) is None
+
+    limited_scenario(body, max_pair=0)
+
+    async def tight(db, cog):
+        await play_match(cog, 1, 2, "rock", "rock", bet=10)
+        assert await cog.pair_limit_problem(G, 2, 1) is not None  # order of the pair doesn't matter
+        assert await cog.pair_limit_problem(G, 1, 3) is None
+
+    limited_scenario(tight, max_pair=1)
+
+
+def test_matches_outside_the_window_and_refunded_matches_do_not_count_toward_the_limit(monkeypatch):
+    async def body(db, cog):
+        await play_match(cog, 1, 2, "rock", "rock", bet=10)
+        assert await cog.pair_limit_problem(G, 1, 2) is not None
+        real_time = time.time
+        monkeypatch.setattr(candy_rps.time, "time", lambda: real_time() + 25 * 3600)  # a day later it's allowed again
+        assert await cog.pair_limit_problem(G, 1, 2) is None
+
+    limited_scenario(body, max_pair=1)
+
+    async def refunded(db, cog):
+        match, _ = await start(cog, member(1), bet=10)
+        await match.on_accept(click(member(2)))
+        await until(lambda: match.task.done())  # nobody throws: everyone refunded, no result recorded
+        assert await cog.pair_limit_problem(G, 1, 2) is None
+
+    limited_scenario(refunded, max_pair=1)
+
+
+class ModCtx(Ctx):
+    def __init__(self, manager):
+        super().__init__(types.SimpleNamespace(id=900, guild_permissions=types.SimpleNamespace(manage_guild=manager)))
+
+
+def test_rpslog_is_for_managers_only():
+    async def body(db, cog):
+        ctx = ModCtx(manager=False)
+        await cog.rpslog.callback(cog, ctx, member(1), None)
+        assert "Only server managers" in ctx.sent[0][0] and "embed" not in ctx.sent[0][1]
+
+    limited_scenario(body)
+
+
+def test_rpslog_shows_record_top_opponents_and_recent_matches_and_can_filter_by_opponent():
+    async def body(db, cog):
+        await play_match(cog, 1, 2, "rock", "rock", bet=100, spectators=[(5, 1, "50")])
+        await play_match(cog, 1, 2, "rock", "rock", bet=100)
+        await play_match(cog, 1, 3, "rock", "rock", bet=50)
+        await play_match(cog, 4, 1, "rock", "rock", bet=20)  # player 1 loses this one
+
+        ctx = ModCtx(manager=True)
+        await cog.rpslog.callback(cog, ctx, member(1), None)
+        content, kw = ctx.sent[0]
+        assert kw["ephemeral"] is True
+        f = fields(kw["embed"])
+        assert "3W-1L" in f["Record"]
+        assert "<@2> (`2`): 2 matches, 2 won by P1" in f["Most-played opponents"]
+        assert "<@3> (`3`): 1 matches" in f["Most-played opponents"]
+        recent = f["Last 4 matches"].split("\n")
+        assert len(recent) == 4
+        assert recent[0].startswith("💀") and "<@4>" in recent[0] and "stake 20" in recent[0]  # newest first
+        assert recent[3].startswith("🏆") and "<@2>" in recent[3] and "crowd 50" in recent[3]
+
+        # only the matches against one specific opponent
+        ctx2 = ModCtx(manager=True)
+        await cog.rpslog.callback(cog, ctx2, member(1), member(2))
+        f2 = fields(ctx2.sent[0][1]["embed"])
+        assert "Most-played opponents" not in f2
+        assert len(f2["Last 2 matches"].split("\n")) == 2 and "<@3>" not in f2["Last 2 matches"]
+
+        # a player who never played gets a clear answer instead of an error
+        ctx3 = ModCtx(manager=True)
+        await cog.rpslog.callback(cog, ctx3, member(9), None)
+        assert "No matches played yet" in fields(ctx3.sent[0][1]["embed"])["Record"]
+
+    limited_scenario(body)

@@ -2627,6 +2627,33 @@ class Database:
         )
         return int(row[0]) if row else 0
 
+    async def candy_rps_history(self, guild_id: int, user_id: int, limit: int = 10, *, other_id: Optional[int] = None):
+        """A player's most recent finished matches (newest first), optionally only those against `other_id`."""
+        u, g = str(user_id), str(guild_id)
+        if other_id is None:
+            return await self.fetchall(
+                "SELECT * FROM candy_rps_matches WHERE guild_id=? AND (winner_id=? OR loser_id=?) "
+                "ORDER BY finished_at DESC, rowid DESC LIMIT ?",
+                (g, u, u, int(limit)),
+            )
+        o = str(other_id)
+        return await self.fetchall(
+            "SELECT * FROM candy_rps_matches WHERE guild_id=? AND ((winner_id=? AND loser_id=?) OR (winner_id=? AND loser_id=?)) "
+            "ORDER BY finished_at DESC, rowid DESC LIMIT ?",
+            (g, u, o, o, u, int(limit)),
+        )
+
+    async def candy_rps_top_opponents(self, guild_id: int, user_id: int, since: int, limit: int = 5):
+        """Who this player has met most since `since`: rows of (opponent, matches, wins)."""
+        u = str(user_id)
+        return await self.fetchall(
+            "SELECT CASE WHEN winner_id=? THEN loser_id ELSE winner_id END AS opponent, COUNT(*) AS matches, "
+            "SUM(CASE WHEN winner_id=? THEN 1 ELSE 0 END) AS wins "
+            "FROM candy_rps_matches WHERE guild_id=? AND finished_at >= ? AND (winner_id=? OR loser_id=?) "
+            "GROUP BY opponent ORDER BY matches DESC, opponent LIMIT ?",
+            (u, u, str(guild_id), int(since), u, u, int(limit)),
+        )
+
     # ---- lottery ----
 
     async def candy_lottery_buy(self, guild_id: int, user_id: int, tickets: int) -> bool:
