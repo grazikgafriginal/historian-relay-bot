@@ -54,7 +54,9 @@ STREAK_WINDOW_S = 48 * 3600  # claim again within this long and the streak conti
 STREAK_BONUS_PCT = 10  # extra daily reward per streak day after the first...
 STREAK_WARN_S = 12 * 3600  # warn when this little time is left to keep a streak
 STREAK_MAX_STEPS = 10  # ...up to +100%
-FAILED_STEAL_FINE = 300
+FAILED_STEAL_FINE = 300  # the most a failed steal can cost
+FAILED_STEAL_FINE_X = 2  # ...but a failed steal costs this many times what you tried to take
+FAILED_STEAL_FINE_MIN = 10
 DROP_RANGE = (1000, 5000)
 DROP_JITTER = 0.5  # each drop is delayed by up to this fraction of the interval, so nobody can set a clock by them
 LEADERBOARD_SIZE = 10
@@ -830,7 +832,8 @@ class CandyCog(commands.Cog):
             await self._reply(ctx, f"You stole {amount:,} candy from {member.display_name}!", _GREEN)
             return
 
-        fine = min(FAILED_STEAL_FINE, int(robber["candy"]))
+        # The fine follows the size of the attempt (a 10-candy try costs 20, not a flat 300), capped, and never more than they have.
+        fine = min(FAILED_STEAL_FINE, max(FAILED_STEAL_FINE_MIN, FAILED_STEAL_FINE_X * amount), int(robber["candy"]))
         if fine > 0:
             await db.candy_transfer(g, u, member.id, fine)
         await self._reply(

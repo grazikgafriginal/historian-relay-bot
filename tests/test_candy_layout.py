@@ -45,3 +45,33 @@ def test_gift_drops_move_around_and_never_repeat_the_last_channel():
     assert set(picks) == set(ids)                                     # and all of them get used
     assert candy.CandyCog._pick_drop_channel([10], 10) == 10          # a single channel is still allowed to repeat
     assert candy.CandyCog._pick_drop_channel([10, 20], 10) == 20
+
+
+def test_a_failed_steal_fines_in_proportion_to_the_attempt_not_a_flat_300():
+    import types
+    from historian_relay_bot.db import CANDY_STARTING_BALANCE as START
+    from test_candy_qol import G, member
+
+    async def body(db):
+        cog, ctx, sent = build(db)
+        await db.candy_get(G, 1)
+        await db.candy_get(G, 2)
+        import random
+        real = candy.random.random
+        candy.random.random = lambda: 0.9999                              # force every attempt to fail
+        try:
+            async def fail(amount):
+                before = int((await db.candy_get(G, 1))["candy"])
+                await cog.steal.callback(cog, ctx, member(2), amount)
+                return before - int((await db.candy_get(G, 1))["candy"])
+
+            assert await fail(10) == 20                                   # a 10-candy try costs 20
+            assert await fail(1) == candy.FAILED_STEAL_FINE_MIN           # tiny tries still cost something
+            assert await fail(500) == candy.FAILED_STEAL_FINE             # big ones are capped at 300
+            await db.execute("UPDATE candy_users SET candy=15 WHERE user_id='1'")
+            await db.commit()
+            assert await fail(10) == 15                                   # and never more than they have
+        finally:
+            candy.random.random = real
+
+    scenario(body)
