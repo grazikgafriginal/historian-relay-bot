@@ -319,7 +319,7 @@ def test_goal_definitions_are_a_sane_path():
     # rewards grow along the path (later steps are harder and pay more)
     rewards = [g.reward for g in GOALS]
     assert rewards[-1] == max(rewards)
-    row = {"work_count": 1, "best_streak": 0, "worker_count": 0, "candy": 0, "steals_won": 0, "multiplier": 1}
+    row = {"work_count": 1, "best_streak": 0, "worker_count": 0, "candy": 0, "steals_won": 0, "multiplier": 1, "gambling_count": 0}
     assert [g.id for g in GOALS if g.stat(row) >= g.target] == ["first_shift"]
 
 
@@ -457,11 +457,17 @@ def test_worker_tuning_stays_worth_buying():
     )
 
     payback_h = lambda n, mult=1: (WORKER_BASE_COST + WORKER_COST_STEP * (n - 1)) / (WORKER_YIELD * mult)
+    from historian_relay_bot.cogs.candy import DAILY_RANGE
+
+    daily_avg = sum(DAILY_RANGE) / 2
     assert payback_h(1) <= 36  # the first worker pays for itself within ~1.5 days
-    assert payback_h(MAX_WORKERS) <= 30 * 24  # even the last one pays back within a month...
-    assert payback_h(MAX_WORKERS, MAX_MULTIPLIER) <= 3 * 24  # ...and within 3 days once you've upgraded fully
+    assert payback_h(MAX_WORKERS) <= 40 * 24  # even the last one pays back within ~5 weeks...
+    assert payback_h(MAX_WORKERS, MAX_MULTIPLIER) <= 4 * 24  # ...and within 4 days once you've upgraded fully
     assert payback_h(MAX_WORKERS) > payback_h(1) * 5  # but later workers are a real decision, not a free click
-    assert WORKER_YIELD * 24 * 5 >= 0.4 * 1000  # five early workers are worth ~half a /daily (avg 1000)
+    # Passive income is the safe, slower option: five early workers matter (>= ~a quarter of a /daily) but
+    # clearly don't out-earn active play (<= ~half of one), so there's still a reason to work, claim and gamble.
+    five_workers_per_day = WORKER_YIELD * 24 * 5
+    assert 0.25 * daily_avg <= five_workers_per_day <= 0.5 * daily_avg
 
 
 def test_upgrade_price_curve_stays_gentle():
@@ -504,3 +510,47 @@ def test_daily_payout_range():
     assert 0 < lo < hi and (lo + hi) / 2 == 1200  # ~20% above the old 500-1500 (avg 1000)
     assert STREAK_BONUS_PCT * STREAK_MAX_STEPS == 100  # streak still tops out at double
     assert hi * 2 == 3600  # so a 1x player's best possible daily is 3,600 (was 3,000)
+
+
+def test_coinflip_goal_is_a_try_it_nudge_not_a_money_machine():
+    from historian_relay_bot.cogs.candy import GOALS
+
+    goal = next(g for g in GOALS if g.id == "feeling_lucky")
+    assert goal.target >= 3 and goal.reward <= 500  # one-time and small: a push to try it, never farmable
+    ids = [g.id for g in GOALS]
+    assert ids.index("nest_egg") < ids.index("feeling_lucky") < ids.index("sticky_fingers")  # fits the path order
+
+
+def test_losing_a_coinflip_still_settles_goals(monkeypatch):
+    """A loss is a red reply, which normally skips goal settling; coinflip losses must not (regression)."""
+    import types
+
+    from historian_relay_bot.cogs import candy
+
+    async def body(db):
+        sent = []
+
+        async def send(content=None, **kw):
+            sent.append(kw["embed"])
+
+        member = types.SimpleNamespace(
+            id=1, display_name="P", display_avatar=types.SimpleNamespace(url="http://x/a.png"),
+            guild_permissions=types.SimpleNamespace(manage_guild=False),
+        )
+        ctx = types.SimpleNamespace(guild=types.SimpleNamespace(id=G), author=member, send=send,
+                                    channel=types.SimpleNamespace(id=5, parent_id=None))
+        bot = types.SimpleNamespace(
+            db=db, cfg=types.SimpleNamespace(CANDY_COMMAND_CHANNEL_IDS=[], CANDY_WORK_CHANNEL_IDS=[])
+        )
+        cog = candy.CandyCog(bot)
+
+        await db.candy_update(G, 1, gambling_count=4)  # four flips already played
+        monkeypatch.setattr(candy.random, "random", lambda: 0.99)  # force a LOSS on the fifth
+        await cog.coinflip.callback(cog, ctx, 10)
+
+        assert "lost" in sent[0].title
+        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!"]
+        assert "feeling_lucky" in await db.candy_goals_done(G, 1)
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 10 + 250  # lost 10, +250 bonus
+
+    run_with_db(body)

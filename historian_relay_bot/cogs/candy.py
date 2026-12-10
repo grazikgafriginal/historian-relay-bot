@@ -33,14 +33,16 @@ DAILY_RANGE = (600, 1800)  # x multiplier (avg 1200; was 500-1500, avg 1000), be
 UPGRADE_BASE_COST = 2000
 UPGRADE_STEP_COST = 1000  # x current multiplier
 MAX_MULTIPLIER = 10
-# Workers. Tuned with a simulation of a casual player (~1500 candy/day of active play, spent greedily on whichever of
-# workers/upgrades pays back fastest). Targets: the first worker pays for itself in about a day and 5 of them are worth
-# about half a /daily, so they matter immediately; each extra worker costs more (so there's a real "when do I stop?"
-# decision); and because worker pay scales with your multiplier, upgrading makes the expensive late workers worth it.
-#   Nth worker at 1x multiplier pays back in (base + step*(N-1)) / yield hours: #1 25h, #10 81h, #25 175h, #100 644h.
+# Workers. Tuned with a simulation of a casual player (~1800 candy/day of active play, spent greedily on whichever of
+# workers/upgrades pays back fastest). Passive income should be the *safe, slower* option, so it's deliberately kept
+# below active play (work/daily) and well below what a risky play like /candy coinflip can swing. Targets: the first
+# worker pays for itself in about a day and a half and 5 of them are worth about a third of a /daily, so they matter
+# immediately; each extra worker costs more (so there's a real "when do I stop?" decision); and because worker pay
+# scales with your multiplier, upgrading makes the expensive late workers worth it.
+#   Nth worker at 1x multiplier pays back in (base + step*(N-1)) / yield hours: #1 33h, #10 108h, #25 233h, #100 858h.
 WORKER_BASE_COST = 100  # the first worker
 WORKER_COST_STEP = 25  # every worker already owned adds this to the next one's price
-WORKER_YIELD = 4  # candy per worker per hour, x your multiplier
+WORKER_YIELD = 3  # candy per worker per hour, x your multiplier (passive income: deliberately below active play)
 MAX_WORKERS = 100
 SHIELD_COST_PER_WORKER_HOUR = 5  # x (workers + 1) x hours
 MAX_SHIELD_HOURS = 720
@@ -88,12 +90,13 @@ class Goal:
 
 
 # The player's path through the economy, in the order you'd naturally discover it: earn -> hire -> save ->
-# steal -> upgrade -> commit -> scale -> master. Each one teaches the next mechanic and pays a one-time bonus.
+# gamble -> steal -> upgrade -> commit -> scale -> master. Each one teaches the next mechanic and pays a one-time bonus.
 GOALS: list[Goal] = [
     Goal("first_shift", "First Shift", "Use `/candy work`", 50, lambda r: r["work_count"], 1),
     Goal("daily_grind", "Daily Grind", "Claim your `/candy daily`", 100, lambda r: r["best_streak"], 1),
     Goal("hired_help", "Hired Help", "Buy a worker: `/candy buy_worker`", 100, lambda r: r["worker_count"], 1),
     Goal("nest_egg", "Nest Egg", "Hold 5,000 candy at once", 500, lambda r: r["candy"], 5000),
+    Goal("feeling_lucky", "Feeling Lucky", "Take a gamble: `/candy coinflip` 5 times", 250, lambda r: r["gambling_count"], 5),
     Goal("sticky_fingers", "Sticky Fingers", "Pull off a `/candy steal`", 300, lambda r: r["steals_won"], 1),
     Goal("climbing", "Climbing the Ladder", "Reach a 2x multiplier: `/candy upgrade`", 500, lambda r: r["multiplier"], 2),
     Goal("dedicated", "Dedicated", "Keep a 7-day `/candy daily` streak", 1000, lambda r: r["best_streak"], 7),
@@ -257,13 +260,25 @@ class CandyCog(commands.Cog):
         embed.set_thumbnail(url=member.display_avatar.url)
         return embed
 
-    async def _reply(self, ctx: commands.Context, title: str, colour: discord.Colour, member: Optional[discord.abc.User] = None):
-        """Send `title` above a profile card (the caller's by default). Failures are ephemeral on slash."""
+    async def _reply(
+        self,
+        ctx: commands.Context,
+        title: str,
+        colour: discord.Colour,
+        member: Optional[discord.abc.User] = None,
+        *,
+        award: Optional[bool] = None,
+    ):
+        """Send `title` above a profile card (the caller's by default). Failures are ephemeral on slash.
+
+        Goals are settled on successful actions. Red normally means "that didn't work", so those skip it; pass
+        award=True for a red reply that still counts as playing (e.g. losing a coinflip).
+        """
         member = member or ctx.author
         # Every successful action by the player passes through here, so this one hook is what lets any
         # command complete a goal. Goals are settled *before* the card is built so the balance shown is final.
         won = []
-        if colour != _RED and member.id == ctx.author.id:
+        if (colour != _RED if award is None else award) and member.id == ctx.author.id:
             won = await self._award_goals(ctx.guild.id, member.id)
         row = await self.bot.db.candy_get(ctx.guild.id, member.id)
         embed = self._profile_embed(member, row, title, colour)
@@ -500,7 +515,7 @@ class CandyCog(commands.Cog):
         elif won:
             await self._reply(ctx, f"You won {amount:,} candy!", _GREEN)
         else:
-            await self._reply(ctx, f"You lost {amount:,} candy!", _RED)
+            await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True)  # losing still counts as a flip
 
     @candy.command(name="ticket", description="Buy lottery tickets (25 candy each).")
     async def ticket(self, ctx: commands.Context, tickets: commands.Range[int, 1, 10_000]):
