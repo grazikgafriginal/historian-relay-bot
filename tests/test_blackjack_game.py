@@ -208,16 +208,16 @@ def test_reaching_21_stands_automatically():
     scenario(body)
 
 
-def test_a_natural_blackjack_pays_three_to_two_immediately():
+def test_a_natural_blackjack_pays_eight_to_five_immediately():
     async def body(db, cog):
         u = member(1)
         game, ctx = await deal(cog, u, "A♠ 9♥ K♦ 7♣")
         assert ctx.sent[0][1]["view"] is None                       # no buttons: nothing left to decide
-        assert await bal(db, 1) == START + 150
+        assert await bal(db, 1) == START + 160                         # 8:5 on a 100 bet
         final = ctx.msg.last()
         assert "Blackjack" in fields(final)["Result"] and final.colour == discord.Colour.gold()
         row = await db.candy_get(G, 1)
-        assert (row["blackjack_naturals"], row["blackjack_net"]) == (1, 150)
+        assert (row["blackjack_naturals"], row["blackjack_net"]) == (1, 160)
         assert cog._busy == set()
 
     scenario(body)
@@ -477,7 +477,7 @@ def test_an_even_split_says_so_and_is_grey():
     scenario(body)
 
 
-def test_split_aces_get_one_card_each_and_a_21_pays_even_money_not_three_to_two():
+def test_split_aces_get_one_card_each_and_a_21_pays_even_money_not_the_natural_bonus():
     async def body(db, cog):
         u = member(1)
         # A+A vs 10+7: the aces get a K (21) and a 5 (16) and both stand on their own

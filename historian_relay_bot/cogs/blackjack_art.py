@@ -12,7 +12,7 @@ from typing import Optional
 import discord
 from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-from historian_relay_bot.utils.blackjack import Card, hand_value
+from historian_relay_bot.utils.blackjack import NATURAL_LABEL, Card, hand_value
 
 WIDTH, HEIGHT = 760, 480
 CARD_W, CARD_H = 104, 146
@@ -139,7 +139,7 @@ def _table_png(
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((8, 8, WIDTH - 9, HEIGHT - 9), 22, outline="#c9a23c", width=3)
     d.rounded_rectangle((16, 16, WIDTH - 17, HEIGHT - 17), 17, outline="#1b7a46", width=1)
-    d.text((WIDTH / 2, HEIGHT / 2), "BLACKJACK PAYS 3 TO 2", font=_font(16), fill="#3f9a69", anchor="mm")
+    d.text((WIDTH / 2, HEIGHT / 2), f"BLACKJACK PAYS {NATURAL_LABEL.upper()}", font=_font(16), fill="#3f9a69", anchor="mm")
     d.line((190, HEIGHT / 2, 250, HEIGHT / 2), fill="#2c8556", width=1)
     d.line((WIDTH - 250, HEIGHT / 2, WIDTH - 190, HEIGHT / 2), fill="#2c8556", width=1)
 

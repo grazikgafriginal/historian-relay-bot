@@ -25,6 +25,7 @@ from discord.ext import commands
 
 from historian_relay_bot.utils.candy_text import need_more
 from historian_relay_bot.utils.blackjack import (
+    NATURAL_LABEL,
     Card,
     Result,
     Round,
@@ -51,7 +52,7 @@ _GREY = discord.Colour.light_grey()
 
 # outcome -> (banner on the table, embed colour, headline)
 _LOOKS = {
-    "blackjack": ("BLACKJACK!", _GOLD, "**Blackjack!** Pays 3:2"),
+    "blackjack": ("BLACKJACK!", _GOLD, f"**Blackjack!** Pays {NATURAL_LABEL.replace(' to ', ':')}"),
     "win": ("WIN", _GREEN, "**You win!**"),
     "push": ("PUSH", _GREY, "**Push.** Your stake is returned"),
     "lose": ("LOSE", _RED, "**The dealer wins.**"),
@@ -371,7 +372,7 @@ class BlackjackCog(commands.Cog):
         self._busy.discard((game.guild_id, game.user.id))
 
     @commands.hybrid_command(
-        name="bj", aliases=["blackjack"], description="Play a hand of blackjack against the dealer. Blackjack pays 3:2!"
+        name="bj", aliases=["blackjack"], description=f"Play a hand of blackjack against the dealer. Blackjack pays {NATURAL_LABEL.replace(' to ', ':')}!"
     )
     @app_commands.describe(bet=f"Candy to bet ({MIN_BET:,} to {MAX_BET:,})")
     @commands.guild_only()

@@ -433,21 +433,23 @@ group is close to Discord's 25-subcommand limit) and follows the candy channel r
   hand's stake doubles, then it stands) and **Split** (see below). Reaching 21 or busting ends a hand. Only the player can press the buttons, and a hand left
   alone for 60 seconds stands automatically. When you stand, the dealer's hole card is turned over and each draw is dealt onto
   the table one card at a time.
-- **Rules.** A fresh shuffled 6-deck shoe for every hand (so counting cards is pointless). A natural blackjack pays **3:2**
-  (an odd stake rounds the half candy down). The dealer checks for a natural first and stands on every 17, soft 17 included.
+- **Rules.** A fresh shuffled 6-deck shoe for every hand (so counting cards is pointless). A natural blackjack pays **8:5**
+  (better than the casino 3:2; an odd stake rounds the fraction down). The dealer checks for a natural first and stands on every 17, soft 17 included.
   A tie returns your stake. No insurance or surrender, which keeps it quick to play in a chat channel.
 - **Splitting.** When your first two cards are a pair (the same value, so a K and a Q count) a **Split (+stake)** button
   appears. It takes a second stake equal to the first and turns the pair into two hands, each dealt one more card; the table
   shows both side by side with a gold frame around the one you're playing, and you play them in order. Rules: you can split
   **once** (no re-splitting), you **can double down** on a split hand (that hand's stake only), **split aces get one card each
-  and then stand**, and a 21 on a split hand is just 21, paying 1:1 rather than the 3:2 of a real blackjack. Each hand is
+  and then stand**, and a 21 on a split hand is just 21, paying 1:1 rather than the natural bonus. Each hand is
   judged against the dealer on its own, and the result card lists every hand with the net total. If you can't afford the second
   stake the button just tells you so and the hand carries on.
-- **The odds are deliberately slightly against you.** With sensible strategy (including when to split) a player loses about
-  **0.6%** of what they bet in the long run (measured over 400,000 simulated rounds; it was about 1% before splitting existed
-  and splitting hands a little back to the player), and a casual player loses more. That keeps blackjack a candy *sink*
-  next to coinflip's exactly-fair odds, and means there's nothing to farm even though there's no cooldown. Cheap seeded versions of the
-  simulation run in the test suite (`test_blackjack_rules.py`) so a rule change that made the table beatable would fail.
+- **The odds are fair.** With full basic strategy (including when to split) the player breaks even: measured over 150,000
+  simulated rounds at **-0.01% ±0.26%** of what they bet (a plain 3:2 natural left players about 0.4-0.6% behind, which showed
+  up as streaks of losses). A player wins about 43% of hands, loses 48% and pushes 9%, so losing four in a row happens in roughly
+  1 hand in 30; that is normal variance, not rigging. Casual players who don't play perfect strategy still lose a little, which
+  keeps blackjack a mild candy sink. Don't raise the natural to 7:4 or more: that makes it beatable, and there's no cooldown to
+  stop someone farming it. Cheap seeded versions of the simulation run in the test suite (`test_blackjack_rules.py`) so a rule
+  change that made the table clearly beatable would fail.
 - **Money safety.** The stake leaves your balance in one atomic step when the hand starts and sits in an open-hand table
   (a double down or a split takes its extra stake the same way and grows the same open hand, so a split round is still one
   record). The round is then **decided and paid before the dealer's cards are animated**, in one transaction that also deletes
