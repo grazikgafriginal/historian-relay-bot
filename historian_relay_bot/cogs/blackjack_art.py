@@ -87,19 +87,68 @@ def _draw_card(img: Image.Image, x: int, y: int, card: Optional[Card]) -> None:
         d.rounded_rectangle((x + 6, y + 6, x + CARD_W - 6, y + CARD_H - 6), 7, outline="#d4a72c", width=2)
         d.ellipse((x + CARD_W / 2 - 14, y + CARD_H / 2 - 14, x + CARD_W / 2 + 14, y + CARD_H / 2 + 14), fill="#d4a72c", outline="#f4d06f")
         return
-    d.rounded_rectangle((x, y, x + CARD_W, y + CARD_H), 10, fill="#fbfaf5", outline="#2a2a2a", width=1)
-    colour = _RED if card.is_red else _BLACK
-    rank_font = _font(30 if len(card.rank) == 1 else 26)
-    d.text((x + 9, y + 6), card.rank, font=rank_font, fill=colour)
-    _suit(d, card.suit, x + 9 + 11, y + 52, 20)
-    d.text((x + CARD_W - 9, y + CARD_H - 6), card.rank, font=rank_font, fill=colour, anchor="rd")
-    _suit(d, card.suit, x + CARD_W - 9 - 11, y + CARD_H - 52, 20)
-    centre = (x + CARD_W / 2, y + CARD_H / 2)
-    if card.rank in ("J", "Q", "K"):
-        d.rounded_rectangle((x + 34, y + 36, x + CARD_W - 34, y + CARD_H - 36), 6, outline=colour, width=2)
-        d.text(centre, card.rank, font=_font(40), fill=colour, anchor="mm")
+    face = _card_face(card.rank, card.suit)
+    img.paste(face, (x, y), face)
+
+
+# A card face is drawn once at SS times its size and shrunk, which smooths every edge (the suit shapes are polygons and
+# ellipses that look jagged at 1x), and is cached because there are only 52 of them.
+SS = 4
+# Pip positions on a standard playing card: x is a column (0 left, 1 centre, 2 right), y a fraction of the pip area, top to bottom.
+_PIP_LAYOUTS = {
+    "A": [(1, 0.5)],
+    "2": [(1, 0), (1, 1)],
+    "3": [(1, 0), (1, 0.5), (1, 1)],
+    "4": [(0, 0), (2, 0), (0, 1), (2, 1)],
+    "5": [(0, 0), (2, 0), (1, 0.5), (0, 1), (2, 1)],
+    "6": [(0, 0), (2, 0), (0, 0.5), (2, 0.5), (0, 1), (2, 1)],
+    "7": [(0, 0), (2, 0), (1, 0.25), (0, 0.5), (2, 0.5), (0, 1), (2, 1)],
+    "8": [(0, 0), (2, 0), (1, 0.25), (0, 0.5), (2, 0.5), (1, 0.75), (0, 1), (2, 1)],
+    "9": [(0, 0), (2, 0), (0, 1 / 3), (2, 1 / 3), (1, 0.5), (0, 2 / 3), (2, 2 / 3), (0, 1), (2, 1)],
+    "10": [(0, 0), (2, 0), (1, 1 / 6), (0, 1 / 3), (2, 1 / 3), (0, 2 / 3), (2, 2 / 3), (1, 5 / 6), (0, 1), (2, 1)],
+}
+
+
+def _paste_pip(img: Image.Image, suit: str, cx: float, cy: float, size: float, upside_down: bool) -> None:
+    """A suit symbol centred at (cx, cy); upside down for the lower half of the card, like a real deck."""
+    side = int(size * 1.4)
+    tile = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    _suit(ImageDraw.Draw(tile), suit, side / 2, side / 2, size)
+    if upside_down:
+        tile = tile.rotate(180)
+    img.paste(tile, (int(cx - side / 2), int(cy - side / 2)), tile)
+
+
+@lru_cache(maxsize=64)
+def _card_face(rank: str, suit: str) -> Image.Image:
+    w, h = CARD_W * SS, CARD_H * SS
+    face = Image.new("RGBA", (w, h), (0, 0, 0, 0))
+    d = ImageDraw.Draw(face)
+    d.rounded_rectangle((0, 0, w - 1, h - 1), 10 * SS, fill="#fbfaf5", outline="#2a2a2a", width=SS)
+    colour = _RED if suit in ("♥", "♦") else _BLACK
+    # The index (rank over a small suit) sits in the top-left corner and, turned 180 degrees, in the bottom-right.
+    index = Image.new("RGBA", (34 * SS, 58 * SS), (0, 0, 0, 0))
+    idraw = ImageDraw.Draw(index)
+    idraw.text((17 * SS, 2 * SS), rank, font=_font((22 if len(rank) == 2 else 26) * SS), fill=colour, anchor="ma")
+    _suit(idraw, suit, 17 * SS, 42 * SS, 17 * SS)
+    face.paste(index, (3 * SS, 3 * SS), index)
+    turned = index.rotate(180)
+    face.paste(turned, (w - 3 * SS - turned.width, h - 3 * SS - turned.height), turned)
+
+    cx = w / 2
+    if rank in ("J", "Q", "K"):
+        d.rounded_rectangle((34 * SS, 30 * SS, w - 34 * SS, h - 30 * SS), 6 * SS, outline=colour, width=2 * SS)
+        d.text((cx, h / 2), rank, font=_font(42 * SS), fill=colour, anchor="mm")
+        _paste_pip(face, suit, cx, 45 * SS, 16 * SS, False)
+        _paste_pip(face, suit, cx, h - 45 * SS, 16 * SS, True)
+    elif rank == "A":
+        _paste_pip(face, suit, cx, h / 2, 50 * SS, False)
     else:
-        _suit(d, card.suit, centre[0], centre[1], 48 if card.rank != "A" else 62)
+        left, right, top, bottom = 36 * SS, w - 36 * SS, 35 * SS, h - 35 * SS      # the area the pips are spread over
+        columns = (left, cx, right)
+        for col, frac in _PIP_LAYOUTS[rank]:
+            _paste_pip(face, suit, columns[col], top + (bottom - top) * frac, 17 * SS, frac > 0.5)
+    return face.resize((CARD_W, CARD_H), Image.Resampling.LANCZOS)
 
 
 def _row(img: Image.Image, cards: list[Optional[Card]], y: int, left: int = 0, width: int = WIDTH) -> None:
