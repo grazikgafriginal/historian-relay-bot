@@ -255,7 +255,7 @@ balance; `/candy help` explains it in Discord):
 | `leaderboard [board]` | Top 10 with an optional board: **`candy`** (richest, default; shows multiplier/workers), **`coinflip`** (biggest *net* coinflip winnings: everything won minus everything lost, with win rate and jackpots) or **`rps`** (net rock-paper-scissors winnings with W-L record) or **`blackjack`** (net blackjack winnings with hands won and naturals). If you're outside the top 10 the footer shows your rank. Mentions render as names without pinging. Coinflip, RPS and blackjack boards start counting from the update (earlier results weren't recorded). |
 | `work` | Every 5 min: 60–120 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
 | `daily` | Every 20h: 600–1800 × multiplier candy. Claim again within 48h to build a **streak**: +10% per consecutive day, up to +100%. Miss the window and it resets (your best is kept). |
-| `buy_worker [n]` | Hire workers (max 100). Each earns **3 × your multiplier** candy per hour (passive income is deliberately the safe, slower option). The first costs 100 and **every worker you already own adds 25** to the next one's price (so #10 costs 325 and #100 costs 2,575; all 100 total about 134k). At 1× multiplier the first worker pays back in about a day and a half and the last in about 36 days; at a higher multiplier each pays back that many times faster, so upgrading makes the expensive late workers worth buying. Your balance card shows your hourly income. |
+| `hire [n]` (old name `buy_worker` still works as `!candy buy_worker`) | Hire workers (max 100). Each earns **3 × your multiplier** candy per hour (passive income is deliberately the safe, slower option). The first costs 100 and **every worker you already own adds 25** to the next one's price (so #10 costs 325 and #100 costs 2,575; all 100 total about 134k). At 1× multiplier the first worker pays back in about a day and a half and the last in about 36 days; at a higher multiplier each pays back that many times faster, so upgrading makes the expensive late workers worth buying. Your balance card shows your hourly income. |
 | `upgrade` | +1 multiplier (max 10) for 2000 + 1000 × current multiplier: 3,000 for the first, climbing gently to 11,000 for the last (63,000 in all). The multiplier boosts `work`, `daily` and worker pay. |
 | `steal <member> <amount>` | Success chance is a logistic curve centred on 1/5 of the victim's balance (a fifth = coin flip, much more ≈ hopeless), minus 1% per earlier attempt. Fail and you pay a 300 candy fine to the victim. |
 | `shield <hours>` | Blocks stealing; costs (workers + 1) × 5 candy per hour and stacks with an active shield. |
@@ -270,7 +270,7 @@ balance; `/candy help` explains it in Discord):
 ### Short commands
 The everyday commands also work without the `candy` prefix, as slash or `!` commands: `work`, `claim` (the daily reward;
 `!daily` already belongs to GuessYear), `balance` (`bal`), `coinflip`, `pay`, `steal`, `shop`, `buy`, `leaderboard` (`lb`),
-`buy_worker` (`hire`) and `upgrade`. They run the same code as `/candy ...`, so cooldowns, channel limits and goals behave
+`hire` and `upgrade`. They run the same code as `/candy ...`, so cooldowns, channel limits and goals behave
 identically, and the long forms keep working. Set `CANDY_SHORTCUTS_ENABLED=false` to turn the short forms off, for example if
 another bot in the server answers the same `!` words.
 

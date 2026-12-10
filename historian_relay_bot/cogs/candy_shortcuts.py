@@ -88,7 +88,7 @@ class CandyShortcuts(commands.Cog):
         c = self._candy()
         await c.leaderboard.callback(c, ctx, board)
 
-    @commands.hybrid_command(name="buy_worker", aliases=["hire"], description="Hire workers that earn candy every hour.")
+    @commands.hybrid_command(name="hire", aliases=["buy_worker"], description="Hire workers that earn candy every hour.")
     @commands.guild_only()
     async def buy_worker(self, ctx: commands.Context, number: commands.Range[int, 1, MAX_WORKERS] = 1):
         c = self._candy()

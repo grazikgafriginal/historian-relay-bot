@@ -61,7 +61,7 @@ WELCOME_TEXT = (
     "You start with **1,000** candy. Three steps:\n"
     "1️⃣ `/candy work` every 5 min, `/candy daily` once a day\n"
     "2️⃣ `/candy goals`: a bonus for every step\n"
-    "3️⃣ Spend on `/candy buy_worker` and `/candy upgrade`\n"
+    "3️⃣ Spend on `/candy hire` and `/candy upgrade`\n"
     "Each card ends with **What next?** · `/candy help` lists everything."
 )
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -134,7 +134,7 @@ class Goal:
 GOALS: list[Goal] = [
     Goal("first_shift", "First Shift", "Use `/candy work`", 50, lambda r: r["work_count"], 1),
     Goal("daily_grind", "Daily Grind", "Claim your `/candy daily`", 100, lambda r: r["best_streak"], 1),
-    Goal("hired_help", "Hired Help", "Buy a worker: `/candy buy_worker`", 100, lambda r: r["worker_count"], 1),
+    Goal("hired_help", "Hired Help", "Buy a worker: `/candy hire`", 100, lambda r: r["worker_count"], 1),
     Goal("nest_egg", "Nest Egg", "Hold 5,000 candy at once", 500, lambda r: r["candy"], 5000),
     Goal("feeling_lucky", "Feeling Lucky", "Take a gamble: `/candy coinflip` 5 times", 250, lambda r: r["gambling_count"], 5),
     Goal("sticky_fingers", "Sticky Fingers", "Pull off a `/candy steal`", 300, lambda r: r["steals_won"], 1),
@@ -612,7 +612,7 @@ class CandyCog(commands.Cog):
                 f"`work` · {WORK_RANGE[0]}-{WORK_RANGE[1]} × multiplier, every {WORK_COOLDOWN_S // 60} min\n"
                 f"`daily` · {DAILY_RANGE[0]}-{DAILY_RANGE[1]} × multiplier, every {DAILY_COOLDOWN_S // 3600}h "
                 f"(+{STREAK_BONUS_PCT}% per streak day, max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
-                f"`buy_worker` · passive {WORKER_YIELD} × multiplier per hour each (max {MAX_WORKERS})\n"
+                f"`hire` · passive {WORKER_YIELD} × multiplier per hour each (max {MAX_WORKERS})\n"
                 f"`upgrade` · +1 multiplier (max {MAX_MULTIPLIER})\n"
                 "Hourly gift drops: press the button first!"
             ),
@@ -691,7 +691,7 @@ class CandyCog(commands.Cog):
             title = f"You've earned {earned:,} candy! Come back tomorrow to start a streak."
         await self._reply(ctx, title, _GREEN)
 
-    @candy.command(name="buy_worker", description="Hire workers that earn candy every hour (price rises with each one).")
+    @candy.command(name="hire", aliases=["buy_worker"], description="Hire workers that earn candy every hour (price rises with each one).")
     async def buy_worker(self, ctx: commands.Context, number: commands.Range[int, 1, MAX_WORKERS] = 1):
         if not await self._gate(ctx):
             return
