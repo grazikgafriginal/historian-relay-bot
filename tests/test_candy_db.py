@@ -551,7 +551,7 @@ def test_losing_a_coinflip_still_settles_goals(monkeypatch):
         await cog.coinflip.callback(cog, ctx, 10)
 
         assert "lost" in sent[0].title
-        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!"]
+        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!", "▶ What next?"]
         assert "feeling_lucky" in await db.candy_goals_done(G, 1)
         assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 10 + 250  # lost 10, +250 bonus
 
@@ -622,7 +622,7 @@ def test_jackpot_pays_triple_and_a_plain_win_pays_double_the_stake(monkeypatch):
         assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 300  # loss: -1x
 
         await cog.coinflip.callback(cog, ctx, 10**9)  # can't bet what you don't have, win or lose
-        assert "Insufficient" in sent[-1][0].title
+        assert "You need **" in sent[-1][0].title and "more candy to bet that much" in sent[-1][0].title
 
     run_with_db(body)
 

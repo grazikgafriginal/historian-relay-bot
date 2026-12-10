@@ -250,7 +250,7 @@ balance; `/candy help` explains it in Discord):
 
 | Command | What it does |
 | --- | --- |
-| `balance [member]` | Balance card: candy, multiplier, workers, gifts claimed, times robbed, shield. New accounts start with 1000 candy. |
+| `balance [member]` | Balance card: candy, income per hour, multiplier, daily streak, lucky-flip bonus, shield (see "Guidance" below). New accounts start with 1000 candy. |
 | `goals` | An eleven-step path through the economy (First Shift → Daily Grind → Hired Help → Nest Egg → Feeling Lucky → Sticky Fingers → Climbing the Ladder → Dedicated → Small Business → Candy Baron → Maxed Out). Each pays a one-time bonus (50 up to 8,000) and the ▶️ marks the next one to go for. They complete automatically as you play, and anyone who had already reached one before goals existed is paid the next time they use a candy command. |
 | `leaderboard [board]` | Top 10 with an optional board: **`candy`** (richest, default; shows multiplier/workers), **`coinflip`** (biggest *net* coinflip winnings: everything won minus everything lost, with win rate and jackpots) or **`rps`** (net rock-paper-scissors winnings with W-L record) or **`blackjack`** (net blackjack winnings with hands won and naturals). If you're outside the top 10 the footer shows your rank. Mentions render as names without pinging. Coinflip, RPS and blackjack boards start counting from the update (earlier results weren't recorded). |
 | `work` | Every 5 min: 60–120 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
@@ -266,6 +266,22 @@ balance; `/candy help` explains it in Discord):
 | `shop` · `buy <item>` · `inventory [member]` | Spend candy. `buy` autocompletes item names (or use the `#number` from `shop`). Role items grant the role instantly and can be bought once; perks are repeatable and recorded in your inventory. |
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
+
+### Guidance for players
+The economy is meant to explain itself:
+
+- **Every card ends with "▶ What next?"** (your own balance card and the card under every command reply): what is **ready now**
+  (`work`, `daily`), what is on cooldown with a live "ready in…" timer, and the **next unfinished goal** from `/candy goals`
+  with its progress and bonus. When every goal is done it points at the leaderboard, `/blackjack` and `/rps` instead.
+  Someone else's card (`/candy balance @member`) stays a plain stat card.
+- **A tidier card.** Balance first, then income per hour (from workers) and multiplier, the daily streak, the lucky-flip bonus and
+  the shield; the trivia (gifts claimed, steal attempts, times robbed) is one quiet line at the bottom.
+- **A one-time welcome** appears on a new player's first *successful* reply (an error doesn't use it up): the starting 1,000 candy
+  and the three things to do first. Reading `/candy help` counts as the welcome. Accounts that existed before this update are
+  never welcomed. `/candy help` itself opens with a three-step quick start.
+- **"You need N more candy".** Anywhere a player can't afford something (workers, upgrade, shop, shield, tickets, coinflip,
+  pay, pardon, `/rps` and `/blackjack` stakes, doubling and splitting) the message says exactly how much more they need, what it
+  costs and what they have.
 
 ### The shop
 Under the items, `/candy shop` shows a **🃏 Top blackjack players** panel: the top 3 by net blackjack winnings (with their record), your own

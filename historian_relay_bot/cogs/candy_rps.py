@@ -25,6 +25,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from historian_relay_bot.utils.candy_text import need_more
 from historian_relay_bot.utils.rps import (
     EMOJI,
     MOVES,
@@ -480,7 +481,8 @@ class RPSMatch:
         if status != "ok":
             self._accepting = False
             self.cog._release(self.guild_id, user.id)
-            return await send(f"You need {self.bet:,} candy to accept this challenge.", ephemeral=True)
+            have = int((await self.db.candy_get(self.guild_id, user.id))["candy"])
+            return await send(need_more(have, self.bet, "to accept this challenge"), ephemeral=True)
         if self.phase == "done" or self.cancelled:  # the challenge expired while we were escrowing: give it back
             await self.db.candy_rps_refund(self.match_id)
             self.cog._release(self.guild_id, user.id)
@@ -523,7 +525,8 @@ class RPSMatch:
             self.guild_id, self.match_id, user.id, amount, kind="spec", backing=side.id, max_total=cap
         )
         if status == "funds":
-            return await send("You don't have enough candy for that bet.", ephemeral=True)
+            have = int((await self.db.candy_get(self.guild_id, user.id))["candy"])
+            return await send(need_more(have, amount, "to place that bet"), ephemeral=True)
         if status == "other_side":
             return await send("You've already backed the other player. You can only back one side.", ephemeral=True)
         if status == "over_cap":
@@ -650,7 +653,8 @@ class RPSCog(commands.Cog):
         try:
             if await self.bot.db.candy_rps_escrow(ctx.guild.id, match.match_id, user.id, bet, kind="player") != "ok":
                 self._release(ctx.guild.id, user.id)
-                return await ctx.send(f"You need {bet:,} candy to put up that stake.", ephemeral=True)
+                have = int((await self.bot.db.candy_get(ctx.guild.id, user.id))["candy"])
+                return await ctx.send(need_more(have, bet, "to put up that stake"), ephemeral=True)
             match.message = await ctx.send(
                 content=opponent.mention if opponent else None,
                 embed=match.lobby_embed(),

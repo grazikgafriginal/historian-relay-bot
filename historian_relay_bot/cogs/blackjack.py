@@ -23,6 +23,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
+from historian_relay_bot.utils.candy_text import need_more
 from historian_relay_bot.utils.blackjack import (
     Card,
     Result,
@@ -309,7 +310,8 @@ class BlackjackGame:
                 return await interaction.response.send_message("You can only double down on the first move of a hand.", ephemeral=True)
             cost = self.round.current.stake  # the extra stake equals this hand's stake
             if await self.db.candy_bj_add_stake(self.hand_id, cost) is None:
-                return await interaction.response.send_message(f"You need {cost:,} more candy to double down.", ephemeral=True)
+                have = int((await self.db.candy_get(self.guild_id, self.user.id))["candy"])
+                return await interaction.response.send_message(need_more(have, cost, "to double down"), ephemeral=True)
             await interaction.response.defer()
             self.round.double()  # exactly one more card, then this hand stands
             await self._continue()
@@ -323,7 +325,8 @@ class BlackjackGame:
                     "You can only split a pair on your first move, and only once.", ephemeral=True)
             cost = self.round.current.stake  # the second hand gets a stake equal to the first
             if await self.db.candy_bj_add_stake(self.hand_id, cost) is None:
-                return await interaction.response.send_message(f"You need {cost:,} more candy to split.", ephemeral=True)
+                have = int((await self.db.candy_get(self.guild_id, self.user.id))["candy"])
+                return await interaction.response.send_message(need_more(have, cost, "to split"), ephemeral=True)
             await interaction.response.defer()
             self.round.split()
             await self._continue()
@@ -376,7 +379,8 @@ class BlackjackCog(commands.Cog):
         try:
             if not await self.bot.db.candy_bj_start(ctx.guild.id, ctx.author.id, game.hand_id, bet):
                 self._busy.discard(key)
-                return await ctx.send(f"You need {bet:,} candy to bet that much.", ephemeral=True)
+                have = int((await self.bot.db.candy_get(ctx.guild.id, ctx.author.id))["candy"])
+                return await ctx.send(need_more(have, bet, "to bet that much"), ephemeral=True)
             self._games[game.hand_id] = game
             await game.start(ctx)
         except BaseException:

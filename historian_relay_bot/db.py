@@ -151,6 +151,7 @@ class Database:
                 "blackjack_wins": "INTEGER NOT NULL DEFAULT 0",
                 "blackjack_naturals": "INTEGER NOT NULL DEFAULT 0",
                 "blackjack_net": "INTEGER NOT NULL DEFAULT 0",
+                "welcomed": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
         }
@@ -160,6 +161,9 @@ class Database:
             for col, decl in cols.items():
                 if col not in have:
                     await self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+                    if (table, col) == ("candy_users", "welcomed"):
+                        # Everyone who already has an account knows their way around: only newcomers get the welcome.
+                        await self._conn.execute("UPDATE candy_users SET welcomed = 1")
         await self._conn.commit()
 
     @staticmethod
@@ -2659,6 +2663,17 @@ class Database:
             "GROUP BY opponent ORDER BY matches DESC, opponent LIMIT ?",
             (u, u, str(guild_id), int(since), u, u, int(limit)),
         )
+
+    async def candy_mark_welcomed(self, guild_id: int, user_id: int) -> bool:
+        """True exactly once per player: the first time this is called for them (so the welcome is shown once)."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET welcomed = 1 WHERE guild_id=? AND user_id=? AND welcomed = 0",
+                (str(guild_id), str(user_id)),
+            )
+            await self._conn.commit()
+            return cur.rowcount == 1
 
     # ---- blackjack ----
 

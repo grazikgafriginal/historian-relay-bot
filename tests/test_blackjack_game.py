@@ -251,7 +251,7 @@ def test_double_down_without_the_funds_is_refused_and_the_hand_continues():
         game, ctx = await deal(cog, u, "5♠ 10♥ 6♦ 8♣ 10♠")
         ix = click(u)
         await game.on_double(ix)
-        assert "100 more" in ix.response.sent[0]
+        assert ix.response.sent[0] == "You need **50** more candy to double down (100 needed, you have 50)."
         assert not game.done and game.round.total_stake == 100 and await bal(db, 1) == 50
         await game.on_stand(click(u))                               # the hand can still be played normally
         assert game.done
@@ -504,7 +504,7 @@ def test_split_needs_the_second_stake_and_a_pair_and_only_works_once():
         game, ctx = await deal(cog, u, "8♠ 10♥ 8♦ 7♣ 3♥ K♣")
         ix = click(u)
         await game.on_split(ix)
-        assert "100 more" in ix.response.sent[0]
+        assert ix.response.sent[0] == "You need **50** more candy to split (100 needed, you have 50)."
         assert len(game.round.hands) == 1 and await bal(db, 1) == 50 and not game.done   # nothing changed
 
         game2, ctx2 = await deal(cog, member(2), "10♠ 9♥ 9♦ 7♣ 2♠")  # not a pair
@@ -529,7 +529,7 @@ def test_doubling_the_second_split_hand_needs_its_own_funds():
         await game.on_split(click(u))
         ix = click(u)
         await game.on_double(ix)                                          # hand 1 would need another 100
-        assert "100 more" in ix.response.sent[0] and game.round.hands[0].stake == 100 and await bal(db, 1) == 50
+        assert ix.response.sent[0] == "You need **50** more candy to double down (100 needed, you have 50)." and game.round.hands[0].stake == 100 and await bal(db, 1) == 50
 
     scenario(body)
 

@@ -19,6 +19,8 @@ from historian_relay_bot.db import (
     now_ts,
 )
 
+from historian_relay_bot.utils.candy_text import need_more
+
 log = logging.getLogger("historian_relay.candy")
 
 # --- Economy tuning (ported from the original candy event; see README) ---
@@ -54,6 +56,14 @@ FAILED_STEAL_FINE = 300
 DROP_RANGE = (1000, 5000)
 LEADERBOARD_SIZE = 10
 SHOP_BOARD_SIZE = 3  # players shown in the shop's blackjack panel
+
+WELCOME_TEXT = (
+    "You start with **1,000** candy. The quickest way to get going:\n"
+    "1️⃣ `/candy work` every 5 minutes, and `/candy daily` once a day (a streak adds a bonus)\n"
+    "2️⃣ `/candy goals` is a step-by-step path, with a bonus for each step\n"
+    "3️⃣ Spend on `/candy buy_worker` (passive income) and `/candy upgrade` (earn more per action)\n"
+    "Every card like this one ends with **What next?**, so you always know what's ready. `/candy help` lists everything."
+)
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 # Render <@id> mentions as names without pinging anyone.
 _SAFE_MENTIONS = discord.AllowedMentions.none()
@@ -226,6 +236,7 @@ class CandyCog(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        self._welcomed: set[tuple[int, int]] = set()  # players already shown (or past) the welcome, to skip the DB
 
     async def cog_load(self):
         cfg = self.bot.cfg
@@ -271,37 +282,81 @@ class CandyCog(commands.Cog):
         used = row["flip_bonus_used"] if row["flip_bonus_day"] == _utc_day(now) else 0
         return max(0, LUCKY_POOL_PER_MULT * int(row["multiplier"]) - used)
 
-    @staticmethod
-    def _income_note(row) -> str:
-        n = int(row["worker_count"])
-        return f", earning {n * int(row['multiplier']) * WORKER_YIELD:,} candy/hour" if n else ""
-
-    def _profile_embed(self, member: discord.abc.User, row, title: str, colour: discord.Colour) -> discord.Embed:
+    def _profile_embed(
+        self, member: discord.abc.User, row, title: str, colour: discord.Colour
+    ) -> discord.Embed:
         now = now_ts()
-        shield = f"Shielded until <t:{row['shield_until']}:R>" if row["shield_until"] > now else "No active shield"
         # A streak that has already lapsed (no claim in the window) is shown as 0; it resets on the next claim.
         live = row["last_daily_ts"] is not None and now - row["last_daily_ts"] < STREAK_WINDOW_S
         streak = row["daily_streak"] if live else 0
         lucky_left = self._lucky_left(row, now)
+        reset = f"<t:{(_utc_day(now) + 1) * 86400}:R>"
         lucky = (
-            f"🍀 Lucky coinflip bonus: {lucky_left:,} candy of bets left today (resets <t:{(_utc_day(now) + 1) * 86400}:R>)"
+            f"🍀 Lucky coinflip bonus: {lucky_left:,} candy of bets left today (resets {reset})"
             if lucky_left
-            else f"🍀 Lucky coinflip bonus used up for today (resets <t:{(_utc_day(now) + 1) * 86400}:R>)"
+            else f"🍀 Lucky coinflip bonus used up for today (resets {reset})"
         )
+        workers, mult = int(row["worker_count"]), int(row["multiplier"])
+        income = (
+            f"📈 Earning **{workers * mult * WORKER_YIELD:,}** candy/hour from {workers} worker(s) · multiplier **{mult}x**"
+            if workers
+            else f"📈 No workers yet · multiplier **{mult}x**"
+        )
+        shield = f"🛡️ Shielded until <t:{row['shield_until']}:R>" if row["shield_until"] > now else "🛡️ No active shield"
         description = (
-            f"**{member.display_name}**'s balance: {row['candy']:,} candy 🍬\n"
-            f"Stealing attempts: {row['stealing_attempts']}\n"
-            f"Candy multiplier: {row['multiplier']}x\n"
-            f"Number of gifts claimed: {row['gifts_claimed']}\n"
-            f"This user has been robbed {row['stolen_from']} time(s).\n"
-            f"This user has {row['worker_count']} worker(s)"
-            f"{self._income_note(row)}.\n"
-            f"Daily streak: {streak} day(s) 🔥 (best {row['best_streak']})\n"
+            f"**{member.display_name}**'s balance: **{row['candy']:,}** candy 🍬\n"
+            f"{income}\n"
+            f"🔥 Daily streak: {streak} day(s) (best {row['best_streak']})\n"
             f"{lucky}\n"
-            f"{shield}"
+            f"{shield}\n\n"
+            f"*🎁 {row['gifts_claimed']} gift(s) claimed · 🕵️ {row['stealing_attempts']} steal attempt(s) · "
+            f"😬 robbed {row['stolen_from']} time(s)*"
         )
         embed = discord.Embed(title=title, description=description, colour=colour)
         embed.set_thumbnail(url=member.display_avatar.url)
+        return embed
+
+    @staticmethod
+    def _next_step(row, done: set[str], now: int) -> str:
+        """What this player should do now: what's ready, what isn't yet, and the next goal on the path."""
+        work_at = (row["last_work_ts"] or 0) + WORK_COOLDOWN_S
+        daily_at = (row["last_daily_ts"] or 0) + DAILY_COOLDOWN_S
+        ready = [cmd for cmd, at in (("work", work_at), ("daily", daily_at)) if at <= now]
+        waiting = [f"`/candy {cmd}` <t:{at}:R>" for cmd, at in (("work", work_at), ("daily", daily_at)) if at > now]
+        parts = []
+        if ready:
+            parts.append("🟢 **Ready now:** " + " · ".join(f"`/candy {cmd}`" for cmd in ready))
+        if waiting:
+            parts.append("⏳ " + " · ".join(waiting))
+        goal = next((g for g in GOALS if g.id not in done), None)
+        if goal is None:
+            parts.append("🏆 Every goal is done! Climb the `/candy leaderboard`, or try `/blackjack` and `/rps`.")
+        else:
+            progress = f"{min(goal.stat(row), goal.target):,}/{goal.target:,}"
+            parts.append(f"🎯 **Goal:** {goal.name}: {goal.hint} ({progress}) for **+{goal.reward:,}** 🍬")
+        return "\n".join(parts)
+
+    async def _card(
+        self, ctx: commands.Context, member: discord.abc.User, row, title: str, colour: discord.Colour,
+        *, won: Optional[list] = None,
+    ) -> discord.Embed:
+        """A profile card. On the player's own card it also shows what to do next, and (once, to newcomers) a welcome."""
+        embed = self._profile_embed(member, row, title, colour)
+        if member.id != ctx.author.id:
+            return embed
+        g, u = ctx.guild.id, member.id
+        if colour != _RED and (g, u) not in self._welcomed:
+            self._welcomed.add((g, u))
+            if await self.bot.db.candy_mark_welcomed(g, u):  # true only the very first time, for new players
+                embed.add_field(name="👋 Welcome to the candy event!", value=WELCOME_TEXT, inline=False)
+        if won:
+            embed.add_field(
+                name="🏆 Goal complete!",
+                value="\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won),
+                inline=False,
+            )
+        done = await self.bot.db.candy_goals_done(g, u)
+        embed.add_field(name="▶ What next?", value=self._next_step(row, done, now_ts()), inline=False)
         return embed
 
     async def _reply(
@@ -325,13 +380,7 @@ class CandyCog(commands.Cog):
         if (colour != _RED if award is None else award) and member.id == ctx.author.id:
             won = await self._award_goals(ctx.guild.id, member.id)
         row = await self.bot.db.candy_get(ctx.guild.id, member.id)
-        embed = self._profile_embed(member, row, title, colour)
-        if won:
-            embed.add_field(
-                name="🏆 Goal complete!",
-                value="\n".join(f"**{g.name}** — +{g.reward:,} candy" for g in won),
-                inline=False,
-            )
+        embed = await self._card(ctx, member, row, title, colour, won=won)
         await ctx.send(embed=embed, ephemeral=(colour == _RED))
 
     async def _award_goals(self, guild_id: int, user_id: int) -> list[Goal]:
@@ -373,7 +422,10 @@ class CandyCog(commands.Cog):
             if target.id == ctx.author.id
             else f"{target.display_name} has {row['candy']:,} candy."
         )
-        await ctx.send(embed=self._profile_embed(target, row, title, _BLUE))
+        won = await self._award_goals(ctx.guild.id, target.id) if target.id == ctx.author.id else []
+        if won:
+            row = await self.bot.db.candy_get(ctx.guild.id, target.id)  # goal bonuses were just paid
+        await ctx.send(embed=await self._card(ctx, target, row, title, _BLUE, won=won))
 
     @candy.command(name="leaderboard", description="Top players: richest, best coinflip winnings, rock-paper-scissors or blackjack.")
     @app_commands.describe(board="candy = richest (default) · coinflip = biggest net coinflip winnings · rps = rock-paper-scissors · blackjack = blackjack winnings")
@@ -483,8 +535,15 @@ class CandyCog(commands.Cog):
     async def help_cmd(self, ctx: commands.Context):
         if not await self._gate(ctx):
             return
+        self._welcomed.add((ctx.guild.id, ctx.author.id))  # they're reading the guide: no need to welcome them as well
+        await self.bot.db.candy_mark_welcomed(ctx.guild.id, ctx.author.id)
         embed = discord.Embed(title="🍬 Candy event", colour=_BLUE)
         embed.description = (
+            "**New here? Start with these three:**\n"
+            f"1️⃣ `work` every {WORK_COOLDOWN_S // 60} minutes\n"
+            "2️⃣ `daily` once a day (a streak adds a bonus)\n"
+            "3️⃣ `goals` shows what to do next, with a bonus for each step\n"
+            "Your balance card (`/candy`) always ends with **What next?**: what's ready and your next goal.\n\n"
             "`goals` — a step-by-step path through everything, with a bonus for each step\n"
             "`leaderboard` — the richest members in the server\n\n"
             "**Earn**\n"
@@ -580,7 +639,7 @@ class CandyCog(commands.Cog):
             msg = f"You can't have more than {MAX_WORKERS} workers (you have {row['worker_count']})."
         else:
             cost = candy_worker_cost(int(row["worker_count"]), number, WORKER_BASE_COST, WORKER_COST_STEP)
-            msg = f"Insufficient funds. Hiring {number} worker(s) costs {cost:,} candy."
+            msg = need_more(int(row["candy"]), cost, f"to hire {number} worker(s)")
         await self._reply(ctx, msg, _RED)
 
     @candy.command(name="upgrade", description="Raise your candy multiplier by 1 (cost grows with each level).")
@@ -598,7 +657,8 @@ class CandyCog(commands.Cog):
         ):
             await self._reply(ctx, "Multiplier upgraded!", _GREEN)
         else:
-            await self._reply(ctx, f"Insufficient funds. You need {cost:,} candy!", _RED)
+            have = int((await db.candy_get(g, u))["candy"])
+            await self._reply(ctx, need_more(have, cost, "to upgrade"), _RED)
 
     # ---- gambling ----
 
@@ -613,7 +673,8 @@ class CandyCog(commands.Cog):
             day=_utc_day(now_ts()), pool_per_mult=LUCKY_POOL_PER_MULT, bonus_pct=LUCKY_BONUS_PCT,
         )
         if settled is None:
-            await self._reply(ctx, "Insufficient funds.", _RED)
+            have = int((await self.bot.db.candy_get(ctx.guild.id, ctx.author.id))["candy"])
+            await self._reply(ctx, need_more(have, amount, "to bet that much"), _RED)
             return
         bonus, _lucky = settled
         lucky_note = f" 🍀 (incl. {bonus:,} lucky bonus)" if bonus else ""
@@ -632,7 +693,8 @@ class CandyCog(commands.Cog):
         if await self.bot.db.candy_lottery_buy(ctx.guild.id, ctx.author.id, tickets):
             await self._reply(ctx, f"Successfully bought {tickets} ticket(s)!", _GREEN)
         else:
-            await self._reply(ctx, f"Insufficient funds. {tickets} ticket(s) cost {tickets * CANDY_TICKET_PRICE:,} candy.", _RED)
+            have = int((await self.bot.db.candy_get(ctx.guild.id, ctx.author.id))["candy"])
+            await self._reply(ctx, need_more(have, tickets * CANDY_TICKET_PRICE, f"for {tickets} ticket(s)"), _RED)
 
     @candy.command(name="pot", description="Show how much candy is in the lottery pot.")
     async def pot(self, ctx: commands.Context):
@@ -701,7 +763,8 @@ class CandyCog(commands.Cog):
         if not await db.candy_buy_shield(
             g, u, hours=hours, now=now_ts(), cost_per_worker_hour=SHIELD_COST_PER_WORKER_HOUR
         ):
-            await self._reply(ctx, f"Insufficient funds. {hours} hour(s) of shield cost {cost:,} candy.", _RED)
+            have = int((await db.candy_get(g, u))["candy"])
+            await self._reply(ctx, need_more(have, cost, f"for {hours} hour(s) of shield"), _RED)
             return
         row = await db.candy_get(g, u)
         left = math.ceil((row["shield_until"] - now_ts()) / 3600)
@@ -714,7 +777,8 @@ class CandyCog(commands.Cog):
         if await self.bot.db.candy_clear_stealing_attempts(ctx.guild.id, ctx.author.id, cost=PARDON_COST):
             await self._reply(ctx, "Stealing attempts cleared.", _GREEN)
         else:
-            await self._reply(ctx, "Insufficient funds. Maybe try stealing?", _RED)
+            have = int((await self.bot.db.candy_get(ctx.guild.id, ctx.author.id))["candy"])
+            await self._reply(ctx, need_more(have, PARDON_COST, "to clear your stealing attempts"), _RED)
 
     @candy.command(name="pay", description="Pay another member some of your candy.")
     async def pay(self, ctx: commands.Context, member: discord.Member, amount: commands.Range[int, 1, MAX_AMOUNT]):
@@ -729,7 +793,8 @@ class CandyCog(commands.Cog):
         if await self.bot.db.candy_transfer(ctx.guild.id, ctx.author.id, member.id, amount):
             await self._reply(ctx, f"You paid {amount:,} candy to {member.display_name}.", _GREEN)
         else:
-            await self._reply(ctx, "Insufficient funds.", _RED)
+            have = int((await self.bot.db.candy_get(ctx.guild.id, ctx.author.id))["candy"])
+            await self._reply(ctx, need_more(have, amount, f"to pay {member.display_name} that much"), _RED)
 
     # ---- shop ----
 
@@ -801,13 +866,16 @@ class CandyCog(commands.Cog):
 
         status, _ = await db.candy_shop_buy(g, u, int(found["id"]))
         if status != "ok":
-            msg = {
-                "missing": "That item was just removed from the shop.",
-                "expired": f"{found['name']} is no longer on sale. The season has ended!",
-                "sold_out": f"{found['name']} is sold out!",
-                "owned": f"You already own {found['name']}!",
-                "funds": f"Insufficient funds. {found['name']} costs {found['price']:,} candy.",
-            }[status]
+            if status == "funds":
+                have = int((await db.candy_get(g, u))["candy"])
+                msg = need_more(have, int(found["price"]), f"to buy {found['name']}")
+            else:
+                msg = {
+                    "missing": "That item was just removed from the shop.",
+                    "expired": f"{found['name']} is no longer on sale. The season has ended!",
+                    "sold_out": f"{found['name']} is sold out!",
+                    "owned": f"You already own {found['name']}!",
+                }[status]
             await self._reply(ctx, msg, _RED)
             return
 

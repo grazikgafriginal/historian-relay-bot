@@ -143,7 +143,7 @@ def test_full_match_with_spectators_pays_out_exactly_and_conserves_candy():
             (3, a, "50", "at most"),                   # 200 is already the 2x-stake cap
             (6, a, "abc", "whole number"),
             (6, a, "5", "minimum"),
-            (6, a, "150", "enough candy"),             # inside the cap, but user 6 only has 120 (set up below)
+            (6, a, "150", "**30** more candy to place that bet (150 needed, you have 120)"),             # inside the cap, but user 6 only has 120 (set up below)
         ]:
             ix = click(member(uid))
             await match.on_bet_submit(ix, side, text)
@@ -302,7 +302,7 @@ def test_you_cannot_accept_without_the_stake_or_while_already_in_a_match():
         m1, _ = await start(cog, member(1))
         broke = click(member(3))
         await m1.on_accept(broke)
-        assert "need 100 candy" in broke.response.sent[0] and await bal(db, 3) == 5
+        assert broke.response.sent[0] == "You need **95** more candy to accept this challenge (100 needed, you have 5)." and await bal(db, 3) == 5
         await m1.on_accept(click(member(2)))
         busy = Ctx(member(2))
         await cog.rps.callback(cog, busy, 50, None)  # P2 is mid-match and can't start another
