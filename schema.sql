@@ -109,6 +109,7 @@ CREATE TABLE IF NOT EXISTS guessyear_stats (
   blackjack_wins INTEGER NOT NULL DEFAULT 0,      -- hands that returned more than the stake (naturals included)
   blackjack_naturals INTEGER NOT NULL DEFAULT 0,
   blackjack_net INTEGER NOT NULL DEFAULT 0,       -- lifetime blackjack profit, the blackjack leaderboard
+  minigame_net INTEGER NOT NULL DEFAULT 0,        -- lifetime profit from /dice and /wheel
   welcomed INTEGER NOT NULL DEFAULT 0,            -- 1 once the player has been shown the one-time welcome guide
   total_distance INTEGER NOT NULL DEFAULT 0,
   duel_wins INTEGER NOT NULL DEFAULT 0,

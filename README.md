@@ -267,6 +267,17 @@ balance; `/candy help` explains it in Discord):
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
 
+### Quick games: `/dice` and `/wheel`
+Two instant games, both with a bet of 10 to 100,000 candy and a picture of the result. Each is settled in one atomic step before
+anything is shown (the same one-step guarantee as blackjack), and they obey the same channel limits as the rest of the event.
+
+- **`/dice <bet>`**, a dice duel. You and the dealer each roll two dice; the higher total wins even money and a tie returns your
+  bet. It is **exactly fair** (expected return 100%, checked in the tests by listing all 1,296 outcomes).
+- **`/wheel <bet>`**, a prize wheel with 24 equal slices: 8 of 0x, 8 of 0.5x, 3 of 1x, 4 of 1.5x and one 10x. It returns **95.8%** on
+  average (23/24), so it is a small candy sink and the 10x is a real event. Half a candy rounds down.
+
+Both count toward the "Feeling Lucky" goal, and `/candystats` shows how much they have taken or paid out.
+
 ### Economy stats (`/candystats`)
 Server managers only, private reply: players and how many were active in the last 24h, candy in circulation (total, average,
 richest), workers hired, the lottery pot, what the bot has won or lost at coinflip, blackjack and RPS (+ means players lost

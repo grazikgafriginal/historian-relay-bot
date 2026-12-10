@@ -151,6 +151,7 @@ class Database:
                 "blackjack_wins": "INTEGER NOT NULL DEFAULT 0",
                 "blackjack_naturals": "INTEGER NOT NULL DEFAULT 0",
                 "blackjack_net": "INTEGER NOT NULL DEFAULT 0",
+                "minigame_net": "INTEGER NOT NULL DEFAULT 0",
                 "welcomed": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
@@ -2138,6 +2139,26 @@ class Database:
             await self._conn.commit()
             return bonus, lucky
 
+    async def candy_play(self, guild_id: int, user_id: int, *, stake: int, payout: int) -> Optional[int]:
+        """Settle one instant game (/dice, /wheel) in a single step: take `stake`, give back `payout`. Returns the new
+        balance, or None (and changes nothing) if the player can't cover the stake. Because the check and the change are
+        one conditional UPDATE, two games started at once can never spend the same candy twice."""
+        await self.candy_ensure(guild_id, user_id)
+        g, u = str(guild_id), str(user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ? + ?, gambling_count = gambling_count + 1, "
+                "minigame_net = minigame_net + ? WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (stake, payout, payout - stake, g, u, stake),
+            )
+            if cur.rowcount != 1:
+                await self._conn.rollback()
+                return None
+            async with self._conn.execute("SELECT candy FROM candy_users WHERE guild_id=? AND user_id=?", (g, u)) as c2:
+                row = await c2.fetchone()
+            await self._conn.commit()
+            return int(row["candy"])
+
     async def candy_transfer(self, guild_id: int, from_user: int, to_user: int, amount: int) -> bool:
         """Move candy between accounts atomically. False if the sender can't cover it."""
         await self.candy_ensure(guild_id, from_user)
@@ -2479,7 +2500,8 @@ class Database:
             "COALESCE(SUM(CASE WHEN last_work_ts >= ?1 OR last_daily_ts >= ?1 THEN 1 ELSE 0 END), 0) AS active, "
             "COALESCE(SUM(gambling_count), 0) AS flips, COALESCE(SUM(coinflip_net), 0) AS coinflip_net, "
             "COALESCE(SUM(blackjack_hands), 0) AS bj_hands, COALESCE(SUM(blackjack_net), 0) AS blackjack_net, "
-            "COALESCE(SUM(rps_wins), 0) AS rps_games, COALESCE(SUM(rps_net), 0) AS rps_net "
+            "COALESCE(SUM(rps_wins), 0) AS rps_games, COALESCE(SUM(rps_net), 0) AS rps_net, "
+            "COALESCE(SUM(minigame_net), 0) AS minigame_net "
             "FROM candy_users WHERE guild_id=?2",
             (int(since), str(guild_id)),
         )

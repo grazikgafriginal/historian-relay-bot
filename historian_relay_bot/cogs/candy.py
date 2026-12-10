@@ -641,6 +641,8 @@ class CandyCog(commands.Cog):
                 f"a daily +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
                 f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
                 "`/bj <bet>` · play the dealer, blackjack pays 7:4\n"
+                "`/dice <bet>` · roll two dice against the dealer, higher total wins\n"
+                "`/wheel <bet>` · spin for 0x up to 10x your bet\n"
                 "`/rps <bet> [@user]` · rock-paper-scissors duels"
             ),
         )
@@ -1232,7 +1234,8 @@ class CandyCog(commands.Cog):
             (
                 f"Coinflip · {int(st['flips']):,} flips · {house(int(st['coinflip_net']))}\n"
                 f"Blackjack · {int(st['bj_hands']):,} hands · {house(int(st['blackjack_net']))}\n"
-                f"RPS · {int(st['rps_games']):,} matches · fees left the economy: {house(int(st['rps_net']))}"
+                f"RPS · {int(st['rps_games']):,} matches · fees left the economy: {house(int(st['rps_net']))}\n"
+                f"Dice and wheel · {house(int(st['minigame_net']))}"
             ),
         )
         _section(embed, "Richest five", "\n".join(self._board_rows("balance", top)) or "-")
