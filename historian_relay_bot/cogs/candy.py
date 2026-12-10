@@ -58,6 +58,21 @@ _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 _SAFE_MENTIONS = discord.AllowedMentions.none()
 MAX_AMOUNT = 1_000_000_000
 
+# Coinflip. 1 in JACKPOT_ODDS *wins* is a jackpot that pays JACKPOT_MULT x the bet instead of 1x. The jackpot has to be
+# paid for: with a flat 50% win chance it would make every flip profitable (+2%), and with no cooldown that is a money
+# machine. So the base win chance is set so the expected value is exactly zero:
+#     p * (1 + (JACKPOT_MULT - 1) / JACKPOT_ODDS) = 1 - p   =>   p = 1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)
+# For 1-in-50 / triple that is a 49.02% win chance. Players get a fair game with a lottery-ticket thrill on top.
+JACKPOT_ODDS = 50
+JACKPOT_MULT = 3
+COINFLIP_WIN_CHANCE = 1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)
+
+
+def flip_coin() -> tuple[bool, bool]:
+    """One coinflip: (won, jackpot). A jackpot is always a win."""
+    won = random.random() < COINFLIP_WIN_CHANCE
+    return won, won and random.randrange(JACKPOT_ODDS) == 0
+
 # Perks added by /candy shop_seed. (name, price, stock or None, description). None are role items, since those need
 # a role id from your server; add those with /candy shop_add. Priced against the economy: `work` pays ~75 per
 # 5 min, `daily` ~1000, and an upgrade costs 3000+.
@@ -122,6 +137,7 @@ _DANGEROUS_PERMS = (
 )
 
 _RED = discord.Colour.red()
+_GOLD = discord.Colour.gold()
 _GREEN = discord.Colour.green()
 _BLUE = discord.Colour.blue()
 
@@ -402,7 +418,8 @@ class CandyCog(commands.Cog):
             "**Spend**\n"
             "`shop` — browse roles and perks; `buy <item>` to purchase; `inventory` shows what you own\n\n"
             "**Gamble**\n"
-            "`coinflip <amount>` — 50/50 double or nothing\n"
+            f"`coinflip <amount>` — {COINFLIP_WIN_CHANCE:.0%} to double your bet, and 1 in {JACKPOT_ODDS} wins is a "
+            f"🎰 jackpot paying {JACKPOT_MULT}x\n"
             f"`ticket <n>` — lottery tickets, {CANDY_TICKET_PRICE} candy each. `pot` shows the pot.\n\n"
             "**Mischief**\n"
             "`steal @user <amount>` — risky! Stealing about a fifth of their balance is a coin flip\n"
@@ -502,16 +519,19 @@ class CandyCog(commands.Cog):
 
     # ---- gambling ----
 
-    @candy.command(name="coinflip", description="50/50: double your bet or lose it.")
+    @candy.command(name="coinflip", description="Double your bet or lose it. Rare jackpot wins pay triple!")
     async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_AMOUNT]):
         if not await self._gate(ctx):
             return
-        won = random.random() < 0.5
+        won, jackpot = flip_coin()
+        gain = amount * JACKPOT_MULT if jackpot else amount
         ok = await self.bot.db.candy_update(
-            ctx.guild.id, ctx.author.id, candy=amount if won else -amount, gambling_count=1, require_candy=amount
+            ctx.guild.id, ctx.author.id, candy=gain if won else -amount, gambling_count=1, require_candy=amount
         )
         if not ok:
             await self._reply(ctx, "Insufficient funds.", _RED)
+        elif jackpot:
+            await self._reply(ctx, f"🎰 JACKPOT! You won {gain:,} candy ({JACKPOT_MULT}x your bet)!", _GOLD)
         elif won:
             await self._reply(ctx, f"You won {amount:,} candy!", _GREEN)
         else:

@@ -261,7 +261,7 @@ balance; `/candy help` explains it in Discord):
 | `shield <hours>` | Blocks stealing; costs (workers + 1) × 5 candy per hour and stacks with an active shield. |
 | `pardon` | Clears your stealing-attempt penalty for 1000 candy. |
 | `pay <member> <amount>` | Send candy to someone. |
-| `coinflip <amount>` | 50/50 double or nothing. |
+| `coinflip <amount>` | Double your bet or lose it, with a **🎰 jackpot**: 1 in 50 wins pays **triple** instead. To pay for the jackpot the base win chance is 49.02% instead of 50%, which makes the game exactly fair (zero expected profit), so it can't be farmed: it's pure variance, a lottery-ticket thrill on a fair flip. |
 | `ticket <n>` / `pot` | Lottery tickets at 25 candy each; the pot is the sum of all tickets. |
 | `shop` · `buy <item>` · `inventory [member]` | Spend candy. `buy` autocompletes item names (or use the `#number` from `shop`). Role items grant the role instantly and can be bought once; perks are repeatable and recorded in your inventory. |
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |

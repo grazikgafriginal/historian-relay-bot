@@ -554,3 +554,71 @@ def test_losing_a_coinflip_still_settles_goals(monkeypatch):
         assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 10 + 250  # lost 10, +250 bonus
 
     run_with_db(body)
+
+
+def test_coinflip_is_exactly_fair_so_the_jackpot_cannot_be_farmed():
+    from historian_relay_bot.cogs.candy import COINFLIP_WIN_CHANCE, JACKPOT_MULT, JACKPOT_ODDS
+
+    p, j = COINFLIP_WIN_CHANCE, 1 / JACKPOT_ODDS
+    expected_gain = p * ((1 - j) * 1 + j * JACKPOT_MULT) - (1 - p)  # per candy wagered
+    assert abs(expected_gain) < 1e-12  # exactly zero: no profit, no house edge
+    assert 0.48 < p < 0.5  # and it still feels like a coin flip
+    assert JACKPOT_MULT > 1 and JACKPOT_ODDS >= 10  # a jackpot is rare and actually bigger than a normal win
+
+
+def test_flip_coin_matches_its_odds_empirically():
+    import random
+
+    from historian_relay_bot.cogs.candy import COINFLIP_WIN_CHANCE, JACKPOT_MULT, JACKPOT_ODDS, flip_coin
+
+    random.seed(2024)
+    n, wins, jackpots, net = 400_000, 0, 0, 0
+    for _ in range(n):
+        won, jackpot = flip_coin()
+        assert won or not jackpot  # a jackpot is always a win
+        wins += won
+        jackpots += jackpot
+        net += (JACKPOT_MULT if jackpot else 1) if won else -1
+    assert abs(wins / n - COINFLIP_WIN_CHANCE) < 0.005
+    assert abs(jackpots / wins - 1 / JACKPOT_ODDS) < 0.003  # ~1 in 50 wins
+    assert abs(net / n) < 0.012  # per-candy profit is noise around zero (std error ~0.0016)
+
+
+def test_jackpot_pays_triple_and_a_plain_win_pays_double_the_stake(monkeypatch):
+    import types
+
+    from historian_relay_bot.cogs import candy
+
+    async def body(db):
+        sent = []
+
+        async def send(content=None, **kw):
+            sent.append((kw["embed"], kw.get("ephemeral")))
+
+        member = types.SimpleNamespace(
+            id=1, display_name="P", display_avatar=types.SimpleNamespace(url="http://x/a.png"),
+            guild_permissions=types.SimpleNamespace(manage_guild=False),
+        )
+        ctx = types.SimpleNamespace(guild=types.SimpleNamespace(id=G), author=member, send=send,
+                                    channel=types.SimpleNamespace(id=5, parent_id=None))
+        bot = types.SimpleNamespace(db=db, cfg=types.SimpleNamespace(CANDY_COMMAND_CHANNEL_IDS=[], CANDY_WORK_CHANNEL_IDS=[]))
+        cog = candy.CandyCog(bot)
+        await db.candy_goal_award(G, 1, "feeling_lucky", 0)  # keep goal bonuses out of the balance maths
+
+        monkeypatch.setattr(candy, "flip_coin", lambda: (True, True))
+        await cog.coinflip.callback(cog, ctx, 100)
+        assert "JACKPOT" in sent[-1][0].title and sent[-1][1] is False  # announced publicly
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 300  # triple the bet
+
+        monkeypatch.setattr(candy, "flip_coin", lambda: (True, False))
+        await cog.coinflip.callback(cog, ctx, 100)
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 400  # plain win: +1x
+
+        monkeypatch.setattr(candy, "flip_coin", lambda: (False, False))
+        await cog.coinflip.callback(cog, ctx, 100)
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 300  # loss: -1x
+
+        await cog.coinflip.callback(cog, ctx, 10**9)  # can't bet what you don't have, win or lose
+        assert "Insufficient" in sent[-1][0].title
+
+    run_with_db(body)
