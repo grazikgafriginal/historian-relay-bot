@@ -141,15 +141,20 @@ class CandySecretCog(commands.Cog):
     async def _before_daily(self):
         await self.bot.wait_until_ready()
 
-    @commands.hybrid_command(name="secretdrop", description=f"(Server managers) Drop a {SECRET_CARD_NAME} card here right now.")
+    @commands.hybrid_command(name="secretdrop", description=f"(Server managers) Drop a {SECRET_CARD_NAME} card right now.")
+    @app_commands.describe(channel="Where to drop it (default: this channel)")
     @app_commands.default_permissions(manage_guild=True)
     @commands.guild_only()
-    async def secretdrop(self, ctx: commands.Context):
+    async def secretdrop(self, ctx: commands.Context, channel: Optional[discord.TextChannel] = None):
         if not ctx.author.guild_permissions.manage_guild:
             await ctx.send("Only server managers can use this command.", ephemeral=True)
             return
-        if await self.drop_card(ctx.channel):
-            await ctx.send("Dropped. (This one doesn't count as today's drop.)", ephemeral=True)
+        target = channel or ctx.channel
+        if await self.drop_card(target):
+            where = "here" if target == ctx.channel else target.mention
+            await ctx.send(f"Dropped {where}. (This one doesn't count as today's drop.)", ephemeral=True)
+        else:
+            await ctx.send(f"I couldn't post in {target.mention}. Check that I can send messages there.", ephemeral=True)
 
     # ------------------------------------------------------------------ using it
 

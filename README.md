@@ -285,7 +285,7 @@ so a restart can neither skip it nor repeat it. No drop channels configured mean
   with them (workers are never destroyed).
 - **What stops it:** a shield (the card is kept), a target with no workers, you already holding 100, or no card. It can't be
   used on yourself or a bot. The card is only spent when the theft actually happens, and the whole move is one database step.
-- **Seeing it:** `/bal` shows "Holding N card(s)" when you have one. Managers can use `/secretdrop` to drop a card in the current
+- **Seeing it:** `/bal` shows "Holding N card(s)" when you have one. Managers can use `/secretdrop [channel]` to drop a card in the current (or a chosen)
   channel immediately (it doesn't count as the day's drop), which is handy for testing.
 
 Workers earn 20 candy an hour each, so a full set is a lot to lose: a shield is the defence, and `/candystats` will show if this

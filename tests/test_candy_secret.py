@@ -226,3 +226,22 @@ def test_the_first_press_takes_the_card_and_everyone_else_is_too_late():
         assert "took it" in winners[0].edited[0]["embed"].description and winners[0].edited[0]["view"] is None
 
     scenario(body)
+
+
+def test_secretdrop_is_for_managers_and_drops_where_asked_without_using_up_the_days_drop():
+    async def body(db):
+        sc, ctx, out = secret_cog(build(db))
+        here, there = FakeChannel(), FakeChannel()
+        here.mention, there.mention = "#here", "#there"
+        ctx.channel = here
+        await sc.secretdrop.callback(sc, ctx)                                    # an ordinary member
+        assert "Only server managers" in out[-1][0] and here.sent == []
+        ctx.author.guild_permissions = types.SimpleNamespace(manage_guild=True)
+        await sc.secretdrop.callback(sc, ctx)
+        assert len(here.sent) == 1 and "Dropped here" in out[-1][0] and out[-1][1]["ephemeral"] is True
+        await sc.secretdrop.callback(sc, ctx, there)
+        assert len(there.sent) == 1 and "#there" in out[-1][0]
+        assert not await db.candy_secret_dropped(G, NOW // 86400)                # the scheduled drop is unaffected
+        assert candy.SECRET_CARD_NAME in there.sent[0]["embed"].title
+
+    scenario(body)
