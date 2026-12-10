@@ -180,3 +180,27 @@ def test_the_wheel_animation_spins_down_and_stops_exactly_on_the_result():
         import io
         img = Image.open(io.BytesIO(data))
         assert img.n_frames == len(frames) and img.info.get("loop") is None            # plays once, then stays on the last frame
+
+
+def test_no_game_has_a_betting_limit_below_a_quadrillion_and_huge_bets_still_settle_exactly():
+    import typing
+
+    from historian_relay_bot.cogs import blackjack, candy_rps
+
+    for name, fn, param in (
+        ("wheel", candy_games.CandyGamesCog.wheel.callback, "bet"),
+        ("blackjack", blackjack.BlackjackCog.blackjack.callback, "bet"),
+        ("coinflip", candy.CandyCog.coinflip.callback, "amount"),
+        ("rps", candy_rps.RPSCog.rps.callback, "bet"),
+    ):
+        rng = typing.get_type_hints(fn)[param]
+        assert rng.max == 10**15, (name, rng.max)                  # a technical ceiling, not a game rule (was 100,000 to 1e9)
+
+    async def body(db):
+        big = 10**15
+        await db.candy_update(G, 1, candy=big)
+        # a 10x win on the largest bet: the balance goes to ~1e16, far inside SQLite's 9.2e18
+        assert await db.candy_play(G, 1, stake=big, payout=10 * big) == START + 10 * big
+        assert (await db.candy_get(G, 1))["candy"] == START + 10 * big
+
+    scenario(body)

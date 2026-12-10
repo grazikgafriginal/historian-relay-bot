@@ -292,7 +292,7 @@ Workers earn 20 candy an hour each, so a full set is a lot to lose: a shield is 
 is shifting the economy too much.
 
 ### Quick game: `/wheel` (also `!wheel`)
-An instant game with a bet of 10 to 1,000,000 candy. It is settled in one atomic step before
+An instant game with a bet of at least 10 candy and **no maximum** (just your balance). It is settled in one atomic step before
 anything is shown (the same one-step guarantee as blackjack), and they obey the same channel limits as the rest of the event.
 
 - **`/wheel <bet>`**, a prize wheel with 24 equal slices: 8 of 0x, 8 of 0.5x, 3 of 1x, 4 of 1.5x and one 10x. It returns **95.8%** on
@@ -464,7 +464,7 @@ matches played to a result count, never refunded ones. Set it to `0` to turn the
 on purpose: the flag shows moderators what's happening before the limit starts blocking friends who just like to rematch.
 
 ### Blackjack (`/bj`)
-`/bj bet:<10–100,000>` (or `!bj 100` / `!blackjack 100`) deals you a hand against the bot's dealer on a drawn table: green felt,
+`/bj bet:<10 or more>` (or `!bj 100` / `!blackjack 100`) deals you a hand against the bot's dealer on a drawn table: green felt,
 real-looking playing cards, running totals, and a banner for the result. Like `/rps` it is a top-level command (the `/candy`
 group is close to Discord's 25-subcommand limit) and follows the candy channel restrictions. It needs no new configuration.
 
@@ -487,7 +487,7 @@ group is close to Discord's 25-subcommand limit) and follows the candy channel r
   and 8:5 was break-even. A player wins about 43% of hands, loses 48% and pushes 9%, so losing four in a row happens in roughly
   1 hand in 30; that is normal variance. Casual players who don't play perfect strategy still lose a little. **Because there is
   no cooldown, a strategy player can grind candy out of this table.** If the economy inflates (see `/candystats`), drop
-  `NATURAL_PAYOUT_NUM/DEN` in `utils/blackjack.py` back to 8:5 for a fair game, or lower `MAX_BET` in `cogs/blackjack.py`. Cheap
+  `NATURAL_PAYOUT_NUM/DEN` in `utils/blackjack.py` back to 8:5 for a fair game, or add a maximum bet again (`MAX_BET` in `cogs/blackjack.py`). Cheap
   seeded versions of the simulation run in the test suite (`test_blackjack_rules.py`) so a rule change that made the table
   *clearly* beatable would fail.
 - **Money safety.** The stake leaves your balance in one atomic step when the hand starts and sits in an open-hand table

@@ -50,7 +50,7 @@ SPECTATOR_MIN_BET = 10
 SPECTATOR_MAX_X_STAKE = 2  # a spectator can wager at most this many times the players' stake in total
 FEE_PCT = 5  # removed from the economy: 5% of the duel pot and of the losing spectators' pool
 PERFORMANCE_PCT = 10  # of the losing spectators' pool, to the winning player (rewards a show worth betting on)
-MAX_AMOUNT = 1_000_000_000
+MAX_AMOUNT = 10**15  # no betting limit but your balance; a technical ceiling only (see candy.MAX_BET)
 
 # Moderator log (CANDY_RPS_LOG_CHANNEL_ID): matches get flagged when they look like they might be fixed.
 REPEAT_PAIR_WINDOW_S = 24 * 3600  # "the same two players keep meeting" is the classic sign of a staged match...

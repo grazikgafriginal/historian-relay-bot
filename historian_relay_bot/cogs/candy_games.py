@@ -19,7 +19,7 @@ from .candy_games_art import _wheel_gif, spin_duration_s, wheel_attachment
 log = logging.getLogger(__name__)
 
 MIN_BET = 10
-MAX_BET = 1_000_000
+MAX_BET = 10**15  # no betting limit but your balance; this is just a technical ceiling (see candy.MAX_BET)
 WHEEL_REVEAL_S: Optional[float] = None  # seconds to wait for the animation; None = its real length (tests set 0)
 
 
@@ -65,7 +65,7 @@ class CandyGamesCog(commands.Cog):
     # ------------------------------------------------------------------ /wheel
 
     @commands.hybrid_command(name="wheel", description="Spin the prize wheel: from nothing back up to 10 times your bet.")
-    @app_commands.describe(bet=f"Candy to bet ({MIN_BET:,} to {MAX_BET:,})")
+    @app_commands.describe(bet=f"Candy to bet (at least {MIN_BET:,}; no maximum)")
     @commands.guild_only()
     async def wheel(self, ctx: commands.Context, bet: commands.Range[int, MIN_BET, MAX_BET]):
         candy = await self._gate(ctx)

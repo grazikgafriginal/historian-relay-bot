@@ -87,6 +87,9 @@ def _section(embed: discord.Embed, heading: str, body: str) -> None:
 # Render <@id> mentions as names without pinging anyone.
 _SAFE_MENTIONS = discord.AllowedMentions.none()
 MAX_AMOUNT = 1_000_000_000
+# Games have no betting limit but your balance. This is only a technical ceiling that keeps numbers inside what Discord's integer
+# options (2**53) and SQLite (2**63, even after a 10x win) can hold: a quadrillion.
+MAX_BET = 10**15
 
 # Coinflip. 1 in JACKPOT_ODDS *wins* is a jackpot that pays JACKPOT_MULT x the bet instead of 1x.
 # The win chance is set on purpose to FAVOUR THE PLAYER. The exactly fair chance would be
@@ -782,7 +785,7 @@ class CandyCog(commands.Cog):
     # ---- gambling ----
 
     @candy.command(name="flip", aliases=["coinflip", "cf"], description="Double your bet or lose it. Jackpots pay triple; a daily lucky bonus rewards the first bets.")
-    async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_AMOUNT]):
+    async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_BET]):
         if not await self._gate(ctx):
             return
         won, jackpot = flip_coin()

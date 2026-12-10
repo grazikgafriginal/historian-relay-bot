@@ -15,7 +15,7 @@ import discord
 from discord import app_commands
 from discord.ext import commands
 
-from .candy import MAX_AMOUNT, MAX_WORKERS, CandyCog
+from .candy import MAX_AMOUNT, MAX_BET, MAX_WORKERS, CandyCog
 
 
 # `/candy <name>` slash entries that a shortcut replaces. Only the slash side goes: `!candy work` etc. keep working.
@@ -68,7 +68,7 @@ class CandyShortcuts(commands.Cog):
 
     @commands.hybrid_command(name="flip", aliases=["coinflip", "cf"], description="Double your bet or lose it. Jackpots pay triple.")
     @commands.guild_only()
-    async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_AMOUNT]):
+    async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_BET]):
         c = self._candy()
         await c.coinflip.callback(c, ctx, amount)
 

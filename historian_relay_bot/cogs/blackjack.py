@@ -42,7 +42,7 @@ log = logging.getLogger("historian_relay.blackjack")
 IDLE_TIMEOUT_S = 60  # no button pressed for this long: the hand stands automatically
 DEAL_DELAY_S = 1.0  # pause between the dealer's cards
 MIN_BET = 10
-MAX_BET = 100_000  # a single hand can't swing the economy
+MAX_BET = 10**15  # no betting limit but your balance; this is just a technical ceiling (see candy.MAX_BET)
 
 _BLUE = discord.Colour.blue()
 _GREEN = discord.Colour.green()
@@ -374,7 +374,7 @@ class BlackjackCog(commands.Cog):
     @commands.hybrid_command(
         name="bj", aliases=["blackjack"], description=f"Play a hand of blackjack against the dealer. Blackjack pays {NATURAL_LABEL.replace(' to ', ':')}!"
     )
-    @app_commands.describe(bet=f"Candy to bet ({MIN_BET:,} to {MAX_BET:,})")
+    @app_commands.describe(bet=f"Candy to bet (at least {MIN_BET:,}; no maximum)")
     @commands.guild_only()
     async def blackjack(self, ctx: commands.Context, bet: commands.Range[int, MIN_BET, MAX_BET]):
         candy = self.bot.get_cog("CandyCog")
