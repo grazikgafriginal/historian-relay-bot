@@ -10,7 +10,7 @@ from historian_relay_bot.cogs import candy, candy_shortcuts
 from historian_relay_bot.db import CANDY_STARTING_BALANCE as START
 from test_candy_qol import build, member, scenario
 
-SHORT = ["work", "claim", "balance", "coinflip", "pay", "steal", "shop", "buy", "leaderboard", "hire", "upgrade"]
+SHORT = ["work", "claim", "bal", "flip", "pay", "steal", "shop", "buy", "top", "inv", "hire", "upgrade"]
 
 
 def _bot():
@@ -28,9 +28,9 @@ def test_every_shortcut_registers_without_clashing_with_the_bot_s_other_commands
         assert set(SHORT) <= top                                          # slash: /work, /balance, ...
         prefix = {c.name for c in bot.commands}
         assert set(SHORT) <= prefix and {"candy"} <= prefix               # prefix: !work, !balance, ... and !candy still works
-        assert {"bal", "lb", "buy_worker"} <= {a for c in bot.commands for a in c.aliases}
+        assert {"balance", "lb", "leaderboard", "cf", "coinflip", "inventory", "buy_worker"} <= {a for c in bot.commands for a in c.aliases}   # the old names still work with !
         assert "daily" not in top                                         # !daily belongs to GuessYear; the candy one is /claim
-        assert {"work", "daily", "hire"} <= {c.name for c in bot.tree.get_command("candy").commands}   # long forms stay
+        assert {"work", "daily", "hire", "flip", "top", "inv"} <= {c.name for c in bot.tree.get_command("candy").commands}   # long forms stay
         await bot.remove_cog("CandyCog")                                  # stop its background loops before the test ends
         await bot.close()
 

@@ -55,7 +55,7 @@ def test_an_empty_board_invites_people_to_play():
         cog, ctx, sent = shop_ctx(db)
         await cog.shop.callback(cog, ctx)
         assert "Lucky Charm" in sent[0].description          # the shop itself is unchanged
-        assert "Nobody has played yet" in panel(sent[0]).value and "/blackjack" in panel(sent[0]).value
+        assert "Nobody has played yet" in panel(sent[0]).value and "/bj" in panel(sent[0]).value
 
     scenario(body)
 
@@ -75,7 +75,7 @@ def test_the_panel_shows_the_top_three_by_net_winnings_and_the_viewers_rank():
         assert lines[1].startswith("🥈 <@1>") and lines[2].startswith("🥉 <@3>")
         assert "<@5>" not in value and "<@2>" not in value.split("You're")[0]   # only three are listed
         assert "You're **#5** of 5" in value
-        assert "/candy leaderboard board:blackjack" in value
+        assert "/top board:blackjack" in value
         assert sent[0].fields[0].inline is False
 
         cog, ctx, sent = shop_ctx(db, uid=4)     # the leader doesn't get a "your rank" line

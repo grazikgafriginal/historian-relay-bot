@@ -198,7 +198,7 @@ def test_next_step_picks_what_is_ready_what_is_waiting_and_the_first_unfinished_
 
     everything = {g.id for g in candy.GOALS}
     last = candy.CandyCog._next_step(row, everything, NOW).split("\n")[-1]
-    assert last.startswith("🏆 Every goal is done!") and "/blackjack" in last
+    assert last.startswith("🏆 Every goal is done!") and "/bj" in last
 
 
 # ---------------------------------------------------------------- "you need N more"

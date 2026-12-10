@@ -40,13 +40,13 @@ class CandyShortcuts(commands.Cog):
         c = self._candy()
         await c.daily.callback(c, ctx)
 
-    @commands.hybrid_command(name="balance", aliases=["bal"], description="Check your candy balance (or someone else's).")
+    @commands.hybrid_command(name="bal", aliases=["balance"], description="Check your candy balance (or someone else's).")
     @commands.guild_only()
     async def balance(self, ctx: commands.Context, member: Optional[discord.Member] = None):
         c = self._candy()
         await c.candy.callback(c, ctx, member)
 
-    @commands.hybrid_command(name="coinflip", description="Double your bet or lose it. Jackpots pay triple.")
+    @commands.hybrid_command(name="flip", aliases=["coinflip", "cf"], description="Double your bet or lose it. Jackpots pay triple.")
     @commands.guild_only()
     async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_AMOUNT]):
         c = self._candy()
@@ -81,7 +81,13 @@ class CandyShortcuts(commands.Cog):
     async def _buy_autocomplete(self, interaction: discord.Interaction, current: str):
         return await self._candy()._item_autocomplete(interaction, current)
 
-    @commands.hybrid_command(name="leaderboard", aliases=["lb"], description="Top players: candy, coinflip, rps or blackjack.")
+    @commands.hybrid_command(name="inv", aliases=["inventory"], description="See what you've bought from the shop.")
+    @commands.guild_only()
+    async def inv(self, ctx: commands.Context, member: Optional[discord.Member] = None):
+        c = self._candy()
+        await c.inventory.callback(c, ctx, member)
+
+    @commands.hybrid_command(name="top", aliases=["leaderboard", "lb"], description="Top players: candy, coinflip, rps or blackjack.")
     @app_commands.describe(board="candy = richest (default) · coinflip · rps · blackjack")
     @commands.guild_only()
     async def leaderboard(self, ctx: commands.Context, board: Literal["candy", "coinflip", "rps", "blackjack"] = "candy"):

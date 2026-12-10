@@ -269,8 +269,9 @@ balance; `/candy help` explains it in Discord):
 
 ### Short commands
 The everyday commands also work without the `candy` prefix, as slash or `!` commands: `work`, `claim` (the daily reward;
-`!daily` already belongs to GuessYear), `balance` (`bal`), `coinflip`, `pay`, `steal`, `shop`, `buy`, `leaderboard` (`lb`),
-`hire` and `upgrade`. They run the same code as `/candy ...`, so cooldowns, channel limits and goals behave
+`!daily` already belongs to GuessYear), `bal`, `flip`, `pay`, `steal`, `shop`, `buy`, `top`, `inv`,
+`hire` and `upgrade`. The slash names are the short ones; the longer words still work as `!` commands
+(`!balance`, `!coinflip`/`!cf`, `!leaderboard`/`!lb`, `!inventory`, `!buy_worker`, `!blackjack`), and `/blackjack` is now `/bj`. They run the same code as `/candy ...`, so cooldowns, channel limits and goals behave
 identically, and the long forms keep working. Set `CANDY_SHORTCUTS_ENABLED=false` to turn the short forms off, for example if
 another bot in the server answers the same `!` words.
 
@@ -279,7 +280,7 @@ The economy is meant to explain itself:
 
 - **Every card ends with "▶ What next?"** (your own balance card and the card under every command reply): what is **ready now**
   (`work`, `daily`), what is on cooldown with a live "ready in…" timer, and the **next unfinished goal** from `/candy goals`
-  with its progress and bonus. When every goal is done it points at the leaderboard, `/blackjack` and `/rps` instead.
+  with its progress and bonus. When every goal is done it points at the leaderboard, `/bj` and `/rps` instead.
   Someone else's card (`/candy balance @member`) stays a plain stat card.
 - **"💡 What to buy"** on your own card: the next worker's price, its income per hour and how long it takes to pay for itself,
   and the next upgrade's price with what it adds (per `work`, and per hour from your workers). ✅ means you can afford it now,
@@ -296,12 +297,12 @@ The economy is meant to explain itself:
   and the three things to do first. Reading `/candy help` counts as the welcome. Accounts that existed before this update are
   never welcomed. `/candy help` itself opens with a three-step quick start.
 - **"You need N more candy".** Anywhere a player can't afford something (workers, upgrade, shop, shield, tickets, coinflip,
-  pay, pardon, `/rps` and `/blackjack` stakes, doubling and splitting) the message says exactly how much more they need, what it
+  pay, pardon, `/rps` and `/bj` stakes, doubling and splitting) the message says exactly how much more they need, what it
   costs and what they have.
 
 ### The shop
 Under the items, `/candy shop` shows a **🃏 Top blackjack players** panel: the top 3 by net blackjack winnings (with their record), your own
-rank if you're further down, and a pointer to the full board. If nobody has played yet it invites people to try `/blackjack`.
+rank if you're further down, and a pointer to the full board. If nobody has played yet it invites people to try `/bj`.
 The panel is cosmetic: if it ever can't be built, the shop is shown without it.
 
 The shop starts empty; managers stock it from Discord, no redeploy needed. **`/candy shop_seed`** adds:
@@ -409,8 +410,8 @@ challenge is accepted, so nobody is charged for a match that can't happen, and a
 matches played to a result count, never refunded ones. Set it to `0` to turn the limit off. It sits above the 🔁 flag (3 matches)
 on purpose: the flag shows moderators what's happening before the limit starts blocking friends who just like to rematch.
 
-### Blackjack (`/blackjack`)
-`/blackjack bet:<10–100,000>` (or `!blackjack 100`) deals you a hand against the bot's dealer on a drawn table: green felt,
+### Blackjack (`/bj`)
+`/bj bet:<10–100,000>` (or `!bj 100` / `!blackjack 100`) deals you a hand against the bot's dealer on a drawn table: green felt,
 real-looking playing cards, running totals, and a banner for the result. Like `/rps` it is a top-level command (the `/candy`
 group is close to Discord's 25-subcommand limit) and follows the candy channel restrictions. It needs no new configuration.
 
@@ -439,6 +440,6 @@ group is close to Discord's 25-subcommand limit) and follows the candy channel r
   the open hand, so it can pay exactly once, and a failed message edit,
   a failed picture, or a crash mid-animation can't affect anyone's candy. Hands still open at a restart are refunded. You can
   only play one hand at a time.
-- **Leaderboard.** `/candy leaderboard board:blackjack` ranks players by net blackjack winnings. A split round counts as one
+- **Leaderboard.** `/top board:blackjack` ranks players by net blackjack winnings. A split round counts as one
   round: it is "won" if it returned more than everything staked on both hands.
 - **If the picture can't be drawn** (a Pillow problem on the host) the hand carries on with the cards shown as text.

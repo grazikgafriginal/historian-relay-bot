@@ -136,7 +136,7 @@ GOALS: list[Goal] = [
     Goal("daily_grind", "Daily Grind", "Claim your `/candy daily`", 100, lambda r: r["best_streak"], 1),
     Goal("hired_help", "Hired Help", "Buy a worker: `/candy hire`", 100, lambda r: r["worker_count"], 1),
     Goal("nest_egg", "Nest Egg", "Hold 5,000 candy at once", 500, lambda r: r["candy"], 5000),
-    Goal("feeling_lucky", "Feeling Lucky", "Take a gamble: `/candy coinflip` 5 times", 250, lambda r: r["gambling_count"], 5),
+    Goal("feeling_lucky", "Feeling Lucky", "Take a gamble: `/flip` 5 times", 250, lambda r: r["gambling_count"], 5),
     Goal("sticky_fingers", "Sticky Fingers", "Pull off a `/candy steal`", 300, lambda r: r["steals_won"], 1),
     Goal("climbing", "Climbing the Ladder", "Reach a 2x multiplier: `/candy upgrade`", 500, lambda r: r["multiplier"], 2),
     Goal("dedicated", "Dedicated", "Keep a 7-day `/candy daily` streak", 1000, lambda r: r["best_streak"], 7),
@@ -334,7 +334,7 @@ class CandyCog(commands.Cog):
             parts.append("⏳ " + " · ".join(waiting))
         goal = next((g for g in GOALS if g.id not in done), None)
         if goal is None:
-            parts.append("🏆 Every goal is done! Climb the `/candy leaderboard`, or try `/blackjack` and `/rps`.")
+            parts.append("🏆 Every goal is done! Climb the `/top`, or try `/bj` and `/rps`.")
         else:
             progress = f"{min(goal.stat(row), goal.target):,}/{goal.target:,}"
             parts.append(f"🎯 **Goal:** {goal.name}: {goal.hint} ({progress}) for **+{goal.reward:,}** 🍬")
@@ -457,7 +457,7 @@ class CandyCog(commands.Cog):
             row = await self.bot.db.candy_get(ctx.guild.id, target.id)  # goal bonuses were just paid
         await ctx.send(embed=await self._card(ctx, target, row, title, _BLUE, won=won, detail=True))
 
-    @candy.command(name="leaderboard", description="Top players: richest, best coinflip winnings, rock-paper-scissors or blackjack.")
+    @candy.command(name="top", aliases=["leaderboard", "lb"], description="Top players: richest, best coinflip winnings, rock-paper-scissors or blackjack.")
     @app_commands.describe(board="candy = richest (default) · coinflip = biggest net coinflip winnings · rps = rock-paper-scissors · blackjack = blackjack winnings")
     async def leaderboard(self, ctx: commands.Context, board: Literal["candy", "coinflip", "rps", "blackjack"] = "candy"):
         if not await self._gate(ctx):
@@ -468,9 +468,9 @@ class CandyCog(commands.Cog):
         if not top:
             empty = {
                 "balance": "Nobody has any candy yet. Be the first with `/candy work`!",
-                "coinflip": "Nobody has flipped a coin yet. Try `/candy coinflip`!",
+                "coinflip": "Nobody has flipped a coin yet. Try `/flip`!",
                 "rps": "Nobody has played rock-paper-scissors yet. Start a match with `/rps`!",
-                "blackjack": "Nobody has played blackjack yet. Deal a hand with `/blackjack`!",
+                "blackjack": "Nobody has played blackjack yet. Deal a hand with `/bj`!",
             }[key]
             await ctx.send(empty, ephemeral=True)
             return
@@ -530,12 +530,12 @@ class CandyCog(commands.Cog):
             db, g = self.bot.db, ctx.guild.id
             top = await db.candy_top(g, SHOP_BOARD_SIZE, "blackjack")
             if not top:
-                return "Nobody has played yet. Deal a hand with `/blackjack <bet>`!"
+                return "Nobody has played yet. Deal a hand with `/bj <bet>`!"
             lines = self._board_lines("blackjack", top)
             mine = await db.candy_rank(g, ctx.author.id, "blackjack")
             if mine and mine[0] > SHOP_BOARD_SIZE:
                 lines.append(f"You're **#{mine[0]}** of {mine[1]}")
-            lines.append("Full board: `/candy leaderboard board:blackjack`")
+            lines.append("Full board: `/top board:blackjack`")
             return "\n".join(lines)
         except Exception:
             log.exception("Could not build the shop's blackjack panel")
@@ -625,7 +625,7 @@ class CandyCog(commands.Cog):
                 f"`coinflip <amount>` · {COINFLIP_WIN_CHANCE:.0%} to double, 1 win in {JACKPOT_ODDS} is a 🎰 {JACKPOT_MULT}x jackpot; "
                 f"a daily 🍀 +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
                 f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
-                "`/blackjack <bet>` · play the dealer, blackjack pays 3:2\n"
+                "`/bj <bet>` · play the dealer, blackjack pays 3:2\n"
                 "`/rps <bet> [@user]` · rock-paper-scissors duels"
             ),
             inline=False,
@@ -641,7 +641,7 @@ class CandyCog(commands.Cog):
             inline=False,
         )
         if getattr(self.bot.cfg, "CANDY_SHORTCUTS_ENABLED", True):
-            embed.set_footer(text="Type them short: /work, !balance, !coinflip 100 · or in full: /candy work")
+            embed.set_footer(text="Type them short: /work, !bal, !flip 100, !top · or in full: /candy work")
         else:
             embed.set_footer(text="Use them as /candy <command> or !candy <command>")
         await ctx.send(embed=embed)
@@ -736,7 +736,7 @@ class CandyCog(commands.Cog):
 
     # ---- gambling ----
 
-    @candy.command(name="coinflip", description="Double your bet or lose it. Jackpots pay triple; a daily lucky bonus rewards the first bets.")
+    @candy.command(name="flip", aliases=["coinflip", "cf"], description="Double your bet or lose it. Jackpots pay triple; a daily lucky bonus rewards the first bets.")
     async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_AMOUNT]):
         if not await self._gate(ctx):
             return
@@ -991,7 +991,7 @@ class CandyCog(commands.Cog):
         except discord.HTTPException:
             log.warning("Could not post shop purchase to the log channel", exc_info=True)
 
-    @candy.command(name="inventory", description="See what you've bought from the shop.")
+    @candy.command(name="inv", aliases=["inventory"], description="See what you've bought from the shop.")
     async def inventory(self, ctx: commands.Context, member: Optional[discord.Member] = None):
         if not await self._gate(ctx):
             return

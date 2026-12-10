@@ -102,7 +102,7 @@ class _GameView(discord.ui.View):
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.game.user.id:
-            await interaction.response.send_message("This isn't your hand. Start your own with `/blackjack`.", ephemeral=True)
+            await interaction.response.send_message("This isn't your hand. Start your own with `/bj`.", ephemeral=True)
             return False
         return True
 
@@ -365,7 +365,7 @@ class BlackjackCog(commands.Cog):
         self._busy.discard((game.guild_id, game.user.id))
 
     @commands.hybrid_command(
-        name="blackjack", description="Play a hand of blackjack against the dealer. Blackjack pays 3:2!"
+        name="bj", aliases=["blackjack"], description="Play a hand of blackjack against the dealer. Blackjack pays 3:2!"
     )
     @app_commands.describe(bet=f"Candy to bet ({MIN_BET:,} to {MAX_BET:,})")
     @commands.guild_only()
