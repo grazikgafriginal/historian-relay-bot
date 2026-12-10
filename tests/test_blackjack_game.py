@@ -139,7 +139,7 @@ def test_standing_and_beating_the_dealer_pays_even_money():
         assert "Dealer busts, you win" in fields(final)["Result"] and "You win **100**" in fields(final)["Result"]
         assert final.colour == discord.Colour.green()
         assert ctx.msg.edits[-1]["view"] is None                     # no buttons left on a finished hand
-        assert "Balance: 1,100" in final.footer.text
+        assert "Balance: 1,100" in final.footer.text and final.footer.text.endswith("again: /bj 100")
         assert cog._busy == set() and cog._games == {}
         row = await db.candy_get(G, 1)
         assert (row["blackjack_hands"], row["blackjack_wins"], row["blackjack_net"]) == (1, 1, 100)

@@ -137,6 +137,7 @@ class Round:
 
     def __init__(self, shoe: list[Card], stake: int):
         self.shoe = shoe
+        self.opening_stake = stake  # what the player bet to start, whatever doubling or splitting added later
         p1 = shoe.pop()
         d1 = shoe.pop()
         p2 = shoe.pop()

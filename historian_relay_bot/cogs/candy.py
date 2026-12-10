@@ -51,6 +51,7 @@ MAX_SHIELD_HOURS = 720
 PARDON_COST = 1000
 STREAK_WINDOW_S = 48 * 3600  # claim again within this long and the streak continues
 STREAK_BONUS_PCT = 10  # extra daily reward per streak day after the first...
+STREAK_WARN_S = 12 * 3600  # warn when this little time is left to keep a streak
 STREAK_MAX_STEPS = 10  # ...up to +100%
 FAILED_STEAL_FINE = 300
 DROP_RANGE = (1000, 5000)
@@ -332,6 +333,12 @@ class CandyCog(commands.Cog):
             parts.append("🟢 **Ready now:** " + " · ".join(f"`/candy {cmd}`" for cmd in ready))
         if waiting:
             parts.append("⏳ " + " · ".join(waiting))
+        # A streak that is about to lapse is the one thing a player can't undo, so it gets a warning of its own.
+        last = row["last_daily_ts"]
+        if last and row["daily_streak"] >= 2 and daily_at <= now:
+            ends = last + STREAK_WINDOW_S
+            if now < ends <= now + STREAK_WARN_S:
+                parts.append(f"⚠️ **Claim `/candy daily` or lose your {row['daily_streak']}-day streak** <t:{ends}:R>")
         goal = next((g for g in GOALS if g.id not in done), None)
         if goal is None:
             parts.append("🏆 Every goal is done! Climb the `/top`, or try `/bj` and `/rps`.")

@@ -176,7 +176,7 @@ def test_looking_at_your_own_balance_shows_what_next_but_someone_elses_does_not(
 
 def test_next_step_picks_what_is_ready_what_is_waiting_and_the_first_unfinished_goal():
     row = {"last_work_ts": NOW - 100, "last_daily_ts": None, "work_count": 3, "best_streak": 0, "worker_count": 0,
-           "candy": 500, "gambling_count": 0, "steals_won": 0, "multiplier": 1}
+           "candy": 500, "gambling_count": 0, "steals_won": 0, "multiplier": 1, "daily_streak": 0}
     text = candy.CandyCog._next_step(row, {"first_shift"}, NOW)
     lines = text.split("\n")
     assert lines[0] == "🟢 **Ready now:** `/candy daily`"
@@ -269,3 +269,24 @@ def test_the_hint_is_shown_on_your_own_card_only():
         assert names(sent[1][0]) == []
 
     scenario(body)
+
+
+# ---------------------------------------------------------------- streak warning
+
+
+def test_a_streak_about_to_lapse_gets_its_own_warning_and_only_then():
+    day = 24 * 3600
+    base = {"last_work_ts": NOW, "daily_streak": 5, "work_count": 3, "best_streak": 5, "worker_count": 0, "candy": 500,
+            "gambling_count": 0, "steals_won": 0, "multiplier": 1}
+    # daily is ready (claimed 21h ago); the 48h window ends in 27h, so no warning yet
+    calm = candy.CandyCog._next_step(dict(base, last_daily_ts=NOW - 21 * 3600), set(), NOW)
+    assert "streak" not in calm
+    # claimed 40h ago: 8h left to keep the 5-day streak
+    last = NOW - 40 * 3600
+    warned = candy.CandyCog._next_step(dict(base, last_daily_ts=last), set(), NOW)
+    assert f"⚠️ **Claim `/candy daily` or lose your 5-day streak** <t:{last + 2 * day}:R>" in warned
+    # a one-day streak isn't worth nagging about, and an already-lapsed one is gone
+    assert "streak" not in candy.CandyCog._next_step(dict(base, daily_streak=1, last_daily_ts=last), set(), NOW)
+    assert "streak" not in candy.CandyCog._next_step(dict(base, last_daily_ts=NOW - 50 * 3600), set(), NOW)
+    # daily still on cooldown: nothing to claim yet, so nothing to warn about
+    assert "streak" not in candy.CandyCog._next_step(dict(base, last_daily_ts=NOW - 3600), set(), NOW)

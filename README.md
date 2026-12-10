@@ -282,6 +282,10 @@ The economy is meant to explain itself:
   (`work`, `daily`), what is on cooldown with a live "ready in…" timer, and the **next unfinished goal** from `/candy goals`
   with its progress and bonus. When every goal is done it points at the leaderboard, `/bj` and `/rps` instead.
   Someone else's card (`/candy balance @member`) stays a plain stat card.
+- **Streak warning.** If daily is ready and a streak of 2+ days will lapse within 12 hours, "▶ What next?" says so with a live
+  countdown ("⚠️ Claim `/candy daily` or lose your 5-day streak").
+- **Blackjack replay hint.** A finished hand's footer shows your balance and the command to repeat the same bet
+  (`again: /bj 100`), when you can still afford it.
 - **"💡 What to buy"** on your own card: the next worker's price, its income per hour and how long it takes to pay for itself,
   and the next upgrade's price with what it adds (per `work`, and per hour from your workers). ✅ means you can afford it now,
   🔒 means keep saving. It disappears once workers and multiplier are both maxed.

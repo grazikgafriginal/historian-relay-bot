@@ -258,6 +258,8 @@ class BlackjackGame:
             if settled is not None and settled != rnd.total_stake:  # can't happen; if it ever does, someone needs to see it
                 log.error("Blackjack stake mismatch: recorded %s, table %s", settled, rnd.total_stake)
             note = "⏱️ Out of time, so you stood automatically. " if auto else ""
+            stake0 = rnd.opening_stake
+            again = f" · again: /bj {stake0}" if balance >= stake0 else ""   # the same bet, ready to retype
             if settled is None:  # the hand was refunded behind our back (e.g. the bot was shutting down)
                 await self._edit(**self._payload(
                     hide_hole=False, footer=f"This hand was cancelled and your stake was returned. Balance: {balance:,} 🍬"))
@@ -271,7 +273,7 @@ class BlackjackGame:
                 await self._edit(**self._payload(dealer=base + drawn[:i], hide_hole=False, footer=note))
             if drawn or auto:
                 await asyncio.sleep(DEAL_DELAY_S / 2)
-            await self._edit(**self._payload(hide_hole=False, results=results, footer=f"{note}Balance: {balance:,} 🍬"))
+            await self._edit(**self._payload(hide_hole=False, results=results, footer=f"{note}Balance: {balance:,} 🍬{again}"))
         finally:
             self.cog.forget(self)
 
