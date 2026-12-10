@@ -678,7 +678,7 @@ TUTORIAL_STEPS = [
             "**Bonus rounds** — Get an exact year match and unlock a bonus question! "
             "Try `!bonus month` or `!bonus person`.\n\n"
             "**Rapid-fire** — `!guessyear rapid 5` for 5 fast rounds back to back.\n\n"
-            "**Daily challenge** — `!daily <year>` to guess today's event. One try per day!\n\n"
+            "**Daily challenge** — `!dailyguess <year>` to guess today's event. One try per day!\n\n"
             "**Categories** — `!categories` to filter events by topic (Ancient, War, Science, etc.).\n\n"
             "**Practice** — `!learn` starts a private practice session."
         ),
@@ -2665,7 +2665,7 @@ class GuessYearCog(commands.Cog):
         era_hint = century_range_hint(correct_year)
         if era_hint:
             embed.add_field(name="🏛️ Ancient Event", value=era_hint, inline=False)
-        embed.add_field(name="How to play", value="Use `!daily <year>` to submit your guess. One guess per person per day!", inline=False)
+        embed.add_field(name="How to play", value="Use `!dailyguess <year>` to submit your guess. One guess per person per day!", inline=False)
         embed.set_footer(text="Results will be revealed with tomorrow's challenge.")
 
         msg = await channel.send(embed=embed)
@@ -3040,8 +3040,8 @@ class GuessYearCog(commands.Cog):
             embed.add_field(
                 name="📅 Daily Challenge",
                 value=(
-                    "`!daily <year>` — Submit a guess for today's challenge\n"
-                    "`!daily` — View today's standings"
+                    "`!dailyguess <year>` — Submit a guess for today's challenge\n"
+                    "`!dailyguess` — View today's standings"
                 ),
                 inline=False,
             )
@@ -3840,7 +3840,7 @@ class GuessYearCog(commands.Cog):
         # Explicit command form: !guess 1789
         await self._handle_guess(ctx.message, override_text=year)
 
-    @commands.command(name="daily")
+    @commands.command(name="dailyguess", aliases=["dg"])
     async def daily_cmd(self, ctx: commands.Context, year: Optional[str] = None):
         """Submit a guess for today's daily challenge, or view today's standings."""
         if not ctx.guild:
@@ -3853,7 +3853,7 @@ class GuessYearCog(commands.Cog):
         if year is None:
             guesses = await self.bot.db.guessyear_daily_leaderboard(ctx.guild.id, date_key)
             if not guesses:
-                return await ctx.send(f"Today's daily challenge has **0** guesses so far. Use `!daily <year>` to guess!", delete_after=15)
+                return await ctx.send(f"Today's daily challenge has **0** guesses so far. Use `!dailyguess <year>` to guess!", delete_after=15)
             lines = []
             for i, g in enumerate(sorted(guesses, key=lambda g: int(g["guessed_at"])), start=1):
                 lines.append(f"{i}. <@{g['user_id']}> — ||**{g['guess_year']}**||")
@@ -3867,7 +3867,7 @@ class GuessYearCog(commands.Cog):
 
         m = YEAR_RE.match(year)
         if not m:
-            return await ctx.send("Please provide a valid year, e.g. `!daily 1776`.", delete_after=10)
+            return await ctx.send("Please provide a valid year, e.g. `!dailyguess 1776`.", delete_after=10)
         guess_year = int(m.group(1))
         ok = await self.bot.db.guessyear_daily_guess(ctx.guild.id, date_key, ctx.author.id, guess_year)
         if not ok:

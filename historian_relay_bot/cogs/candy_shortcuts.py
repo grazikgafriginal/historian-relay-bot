@@ -3,8 +3,8 @@
 Each shortcut only forwards to the real ``/candy`` command, so the rules, cooldowns, channel gates and goal tracking are
 exactly the same code path. The long ``/candy ...`` forms keep working.
 
-``/daily`` is not on the list on purpose: ``!daily`` already belongs to GuessYear's daily challenge, so the candy one is
-``/claim``. Turn the whole set off with ``CANDY_SHORTCUTS_ENABLED=false`` (e.g. if another bot in the server answers the
+``/daily`` and ``!daily`` are the candy daily reward (``claim`` also works); GuessYear's daily challenge moved to
+``!dailyguess`` (``!dg``) to make room. Turn the whole set off with ``CANDY_SHORTCUTS_ENABLED=false`` (e.g. if another bot in the server answers the
 same ``!`` words).
 """
 from __future__ import annotations
@@ -34,9 +34,9 @@ class CandyShortcuts(commands.Cog):
         c = self._candy()
         await c.work.callback(c, ctx)
 
-    @commands.hybrid_command(name="claim", description="Claim your daily candy reward (same as /candy daily).")
+    @commands.hybrid_command(name="daily", aliases=["claim"], description="Claim your daily candy reward.")
     @commands.guild_only()
-    async def claim(self, ctx: commands.Context):
+    async def daily(self, ctx: commands.Context):
         c = self._candy()
         await c.daily.callback(c, ctx)
 

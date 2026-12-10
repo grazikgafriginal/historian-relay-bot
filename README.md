@@ -273,8 +273,8 @@ richest), workers hired, the lottery pot, what the bot has won or lost at coinfl
 overall), and the richest five. Use it to see whether the economy is inflating before it gets out of hand.
 
 ### Short commands
-The everyday commands also work without the `candy` prefix, as slash or `!` commands: `work`, `claim` (the daily reward;
-`!daily` already belongs to GuessYear), `bal`, `flip`, `pay`, `steal`, `shop`, `buy`, `top`, `inv`,
+The everyday commands also work without the `candy` prefix, as slash or `!` commands: `work`, `daily` (the daily reward; `!claim` works too.
+GuessYear's daily challenge is now `!dailyguess` / `!dg`), `bal`, `flip`, `pay`, `steal`, `shop`, `buy`, `top`, `inv`,
 `hire` and `upgrade`. The slash names are the short ones; the longer words still work as `!` commands
 (`!balance`, `!coinflip`/`!cf`, `!leaderboard`/`!lb`, `!inventory`, `!buy_worker`, `!blackjack`), and `/blackjack` is now `/bj`. They run the same code as `/candy ...`, so cooldowns, channel limits and goals behave
 identically, and the long forms keep working. Set `CANDY_SHORTCUTS_ENABLED=false` to turn the short forms off, for example if

@@ -10,7 +10,7 @@ from historian_relay_bot.cogs import candy, candy_shortcuts
 from historian_relay_bot.db import CANDY_STARTING_BALANCE as START
 from test_candy_qol import build, member, scenario
 
-SHORT = ["work", "claim", "bal", "flip", "pay", "steal", "shop", "buy", "top", "inv", "hire", "upgrade"]
+SHORT = ["work", "daily", "bal", "flip", "pay", "steal", "shop", "buy", "top", "inv", "hire", "upgrade"]
 
 
 def _bot():
@@ -29,7 +29,7 @@ def test_every_shortcut_registers_without_clashing_with_the_bot_s_other_commands
         prefix = {c.name for c in bot.commands}
         assert set(SHORT) <= prefix and {"candy"} <= prefix               # prefix: !work, !balance, ... and !candy still works
         assert {"balance", "lb", "leaderboard", "cf", "coinflip", "inventory", "buy_worker"} <= {a for c in bot.commands for a in c.aliases}   # the old names still work with !
-        assert "daily" not in top                                         # !daily belongs to GuessYear; the candy one is /claim
+        assert "claim" not in top and "claim" in {a for c in bot.commands for a in c.aliases}   # /daily is the candy one; !claim still works
         assert {"work", "daily", "hire", "flip", "top", "inv"} <= {c.name for c in bot.tree.get_command("candy").commands}   # long forms stay
         await bot.remove_cog("CandyCog")                                  # stop its background loops before the test ends
         await bot.close()
@@ -58,7 +58,7 @@ def test_shortcuts_run_the_real_command_and_pass_arguments_through():
         assert int((await db.candy_get(1, 1))["candy"]) == before - 40
         assert int((await db.candy_get(1, 2))["candy"]) == START + 40
 
-        await short.claim.callback(short, ctx)
+        await short.daily.callback(short, ctx)
         assert "earned" in sent[-1][0].title
         await short.shop.callback(short, ctx)
         await short.leaderboard.callback(short, ctx, "candy")
