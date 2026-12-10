@@ -285,20 +285,21 @@ commands, so only do that if you have to.
 ### Guidance for players
 The economy is meant to explain itself:
 
-- **Every card ends with "▶ What next?"** (your own balance card and the card under every command reply): what is **ready now**
+- **Every card ends with "What next?"** (your own balance card and the card under every command reply): what is **ready now**
   (`work`, `daily`), what is on cooldown with a live "ready in…" timer, and the **next unfinished goal** from `/candy goals`
   with its progress and bonus. When every goal is done it points at the leaderboard, `/bj` and `/rps` instead.
   Someone else's card (`/candy balance @member`) stays a plain stat card.
-- **Streak warning.** If daily is ready and a streak of 2+ days will lapse within 12 hours, "▶ What next?" says so with a live
+- **Streak warning.** If daily is ready and a streak of 2+ days will lapse within 12 hours, "What next?" says so with a live
   countdown ("⚠️ Claim `/candy daily` or lose your 5-day streak").
 - **Blackjack replay hint.** A finished hand's footer shows your balance and the command to repeat the same bet
   (`again: /bj 100`), when you can still afford it.
-- **"💡 What to buy"** on your own card: the next worker's price, its income per hour and how long it takes to pay for itself,
-  and the next upgrade's price with what it adds (per `work`, and per hour from your workers). ✅ means you can afford it now,
-  🔒 means keep saving. It disappears once workers and multiplier are both maxed.
+- **"What to buy"** on your own card: the next worker's price, its income per hour and how long it takes to pay for itself,
+  and the next upgrade's price with what it adds (per `work`, and per hour from your workers). A ✅ marks what you can afford right now. It disappears once workers and multiplier are both maxed.
 - **A tidier card.** Everyday replies (`work`, `pay`, ...) are the title plus three short lines (balance, income and multiplier,
-  streak and shield) with your avatar as a thumbnail, then "▶ What next?". `/balance` (and a coinflip result) is the detailed
-  card: it adds the lucky-flip line, a small trivia footer (gifts, steal attempts, times robbed) and the "💡 What to buy" hint.
+  streak and shield) with your avatar as a thumbnail, then "What next?". `/balance` (and a coinflip result) is the detailed
+  card: it adds the lucky-flip line, a small trivia footer (gifts, steal attempts, times robbed) and the "What to buy" hint.
+- **Few emojis.** Cards and embeds use plain text. What is left is deliberate: the medals on leaderboards, ✅ for finished goals and
+  affordable items, the rock/paper/scissors throws, and the claim button. The moderator log keeps its icons.
 - **Easier-to-scan layouts everywhere.** Leaderboards put the name and the number on one line with the small print under it;
   `goals` spells out only the next goal and keeps the rest to one short line each; shop items are a headline (name, price) with the
   description and stock/role/deadline beneath; `/candy help` is split into Earn / Spend / Gamble / Mischief; the blackjack embed no

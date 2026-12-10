@@ -62,9 +62,9 @@ SHOP_BOARD_SIZE = 3  # players shown in the shop's blackjack panel
 
 WELCOME_TEXT = (
     "You start with **1,000** candy. Three steps:\n"
-    "1️⃣ `/work` every 5 min, `/daily` once a day\n"
-    "2️⃣ `/candy goals`: a bonus for every step\n"
-    "3️⃣ Spend on `/hire` and `/upgrade`\n"
+    "1. `/work` every 5 min, `/daily` once a day\n"
+    "2. `/candy goals`: a bonus for every step\n"
+    "3. Spend on `/hire` and `/upgrade`\n"
     "Each card ends with **What next?** · `/candy help` lists everything."
 )
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -213,17 +213,17 @@ class _ClaimView(discord.ui.View):
             self.claimed = False
             raise
         self.stop()
-        description = f"🍬 **{interaction.user.display_name}** claimed **{self.amount:,}** candy! 🍬"
+        description = f"**{interaction.user.display_name}** claimed **{self.amount:,}** candy!"
         won = await self.cog._award_goals(interaction.guild_id, interaction.user.id)
         if won:
-            description += "\n🏆 **Goal complete:** " + ", ".join(f"{g.name} (+{g.reward:,})" for g in won)
-        embed = discord.Embed(title="🎁 Gift claimed!", description=description, colour=_GREEN)
+            description += "\n**Goal complete:** " + ", ".join(f"{g.name} (+{g.reward:,})" for g in won)
+        embed = discord.Embed(title="Gift claimed!", description=description, colour=_GREEN)
         await interaction.response.edit_message(embed=embed, view=None)
 
     async def on_timeout(self) -> None:
         if self.claimed or self.message is None:
             return
-        embed = discord.Embed(title="🎁 Gift expired", description="😔 Nobody claimed the candy in time!", colour=_RED)
+        embed = discord.Embed(title="Gift expired", description="Nobody claimed the candy in time.", colour=_RED)
         try:
             await self.message.edit(embed=embed, view=None)
         except discord.HTTPException:
@@ -298,21 +298,21 @@ class CandyCog(commands.Cog):
         lucky_left = self._lucky_left(row, now)
         reset = f"<t:{(_utc_day(now) + 1) * 86400}:R>"
         lucky = (
-            f"🍀 Lucky flip: **{lucky_left:,}** left today · resets {reset}"
+            f"Lucky flip: **{lucky_left:,}** left today · resets {reset}"
             if lucky_left
-            else f"🍀 Lucky flip used up · resets {reset}"
+            else f"Lucky flip used up · resets {reset}"
         )
         workers, mult = int(row["worker_count"]), int(row["multiplier"])
         income = (
-            f"📈 **{workers * mult * WORKER_YIELD:,}**/hour · {workers} worker(s) · **{mult}x**"
+            f"**{workers * mult * WORKER_YIELD:,}**/hour · {workers} worker(s) · **{mult}x**"
             if workers
-            else f"📈 No workers yet · **{mult}x** multiplier"
+            else f"No workers yet · **{mult}x** multiplier"
         )
-        shield = f"🛡️ Shielded <t:{row['shield_until']}:R>" if row["shield_until"] > now else "🛡️ No shield"
+        shield = f"Shielded <t:{row['shield_until']}:R>" if row["shield_until"] > now else "No shield"
         lines = [
-            f"🍬 **{row['candy']:,}** candy",
+            f"**{row['candy']:,}** candy",
             income,
-            f"🔥 Streak **{streak}** (best {row['best_streak']}) · {shield}",
+            f"Streak **{streak}** (best {row['best_streak']}) · {shield}",
         ]
         if detail:
             lines.append(lucky)
@@ -320,7 +320,7 @@ class CandyCog(commands.Cog):
         embed.set_thumbnail(url=member.display_avatar.url)
         if detail:
             embed.set_footer(
-                text=f"🎁 {row['gifts_claimed']} gifts · 🕵️ {row['stealing_attempts']} steal attempts · 😬 robbed {row['stolen_from']}×"
+                text=f"{row['gifts_claimed']} gifts claimed · {row['stealing_attempts']} steal attempts · robbed {row['stolen_from']}×"
             )
         return embed
 
@@ -333,21 +333,21 @@ class CandyCog(commands.Cog):
         waiting = [f"`/{cmd}` <t:{at}:R>" for cmd, at in (("work", work_at), ("daily", daily_at)) if at > now]
         parts = []
         if ready:
-            parts.append("🟢 **Ready now:** " + " · ".join(f"`/{cmd}`" for cmd in ready))
+            parts.append("**Ready now:** " + " · ".join(f"`/{cmd}`" for cmd in ready))
         if waiting:
-            parts.append("⏳ " + " · ".join(waiting))
+            parts.append("Waiting: " + " · ".join(waiting))
         # A streak that is about to lapse is the one thing a player can't undo, so it gets a warning of its own.
         last = row["last_daily_ts"]
         if last and row["daily_streak"] >= 2 and daily_at <= now:
             ends = last + STREAK_WINDOW_S
             if now < ends <= now + STREAK_WARN_S:
-                parts.append(f"⚠️ **Claim `/daily` or lose your {row['daily_streak']}-day streak** <t:{ends}:R>")
+                parts.append(f"**Claim `/daily` or lose your {row['daily_streak']}-day streak** <t:{ends}:R>")
         goal = next((g for g in GOALS if g.id not in done), None)
         if goal is None:
-            parts.append("🏆 Every goal is done! Climb the `/top`, or try `/bj` and `/rps`.")
+            parts.append("Every goal is done! Climb the `/top`, or try `/bj` and `/rps`.")
         else:
             progress = f"{min(goal.stat(row), goal.target):,}/{goal.target:,}"
-            parts.append(f"🎯 **Goal:** {goal.name}: {goal.hint} ({progress}) for **+{goal.reward:,}** 🍬")
+            parts.append(f"**Goal:** {goal.name}: {goal.hint} ({progress}) for **+{goal.reward:,}** candy")
         return "\n".join(parts)
 
     @staticmethod
@@ -361,14 +361,14 @@ class CandyCog(commands.Cog):
             per_hour = WORKER_YIELD * mult
             hours = worker_cost / per_hour
             payback = f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.1f} days"
-            mark = "✅" if have >= worker_cost else "🔒"
-            lines.append(f"{mark} **Next worker:** {worker_cost:,} 🍬 → +{per_hour:,}/hour (pays back in ~{payback})")
+            mark = "✅ " if have >= worker_cost else ""
+            lines.append(f"{mark}**Next worker:** {worker_cost:,} candy → +{per_hour:,}/hour (pays back in ~{payback})")
         if mult < MAX_MULTIPLIER:
             cost = UPGRADE_BASE_COST + UPGRADE_STEP_COST * mult
             gain = f"+{(WORK_RANGE[0] + WORK_RANGE[1]) // 2:,} per `work`"
             if workers:
                 gain += f", +{workers * WORKER_YIELD:,}/hour from your workers"
-            lines.append(f"{'✅' if have >= cost else '🔒'} **Upgrade to {mult + 1}x:** {cost:,} 🍬 → {gain}")
+            lines.append(f"{'✅ ' if have >= cost else ''}**Upgrade to {mult + 1}x:** {cost:,} candy → {gain}")
         return "\n".join(lines)
 
     async def _card(
@@ -384,18 +384,18 @@ class CandyCog(commands.Cog):
         if colour != _RED and (g, u) not in self._welcomed:
             self._welcomed.add((g, u))
             if await self.bot.db.candy_mark_welcomed(g, u):  # true only the very first time, for new players
-                embed.add_field(name="👋 Welcome to the candy event!", value=WELCOME_TEXT, inline=False)
+                embed.add_field(name="Welcome to the candy event!", value=WELCOME_TEXT, inline=False)
         if won:
             embed.add_field(
-                name="🏆 Goal complete!",
+                name="Goal complete!",
                 value="\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won),
                 inline=False,
             )
         done = await self.bot.db.candy_goals_done(g, u)
-        embed.add_field(name="▶ What next?", value=self._next_step(row, done, now_ts()), inline=False)
+        embed.add_field(name="What next?", value=self._next_step(row, done, now_ts()), inline=False)
         hint = self._buy_hint(row) if detail else ""
         if hint:
-            embed.add_field(name="💡 What to buy (🔒 = keep saving)", value=hint, inline=False)
+            embed.add_field(name="What to buy (✅ = you can afford it)", value=hint, inline=False)
         return embed
 
     async def _reply(
@@ -486,10 +486,10 @@ class CandyCog(commands.Cog):
             return
         lines = self._board_rows(key, top)
         title, note = {
-            "balance": ("🍬 Candy Leaderboard", None),
-            "coinflip": ("🪙 Coinflip Winnings", "Ranked by net winnings: everything won minus everything lost."),
-            "rps": ("✊ Rock-Paper-Scissors", "Ranked by net winnings from duels."),
-            "blackjack": ("🃏 Blackjack", "Ranked by net winnings: everything won minus everything lost."),
+            "balance": ("Candy Leaderboard", None),
+            "coinflip": ("Coinflip Winnings", "Ranked by net winnings: everything won minus everything lost."),
+            "rps": ("Rock-Paper-Scissors", "Ranked by net winnings from duels."),
+            "blackjack": ("Blackjack", "Ranked by net winnings: everything won minus everything lost."),
         }[key]
         embed = discord.Embed(title=title, description="\n\n".join(lines), colour=_BLUE)
         mine = await db.candy_rank(g, ctx.author.id, key)
@@ -509,18 +509,18 @@ class CandyCog(commands.Cog):
                 extras.append(f"{r['multiplier']}x")
             if r["worker_count"]:
                 extras.append(f"{r['worker_count']} workers")
-            return f"**{r['candy']:,}** 🍬", " · ".join(extras)
+            return f"**{r['candy']:,}**", " · ".join(extras)
         if key == "coinflip":
             flips = r["gambling_count"]
-            jackpots = f" · 🎰×{r['coinflip_jackpots']}" if r["coinflip_jackpots"] else ""
-            return f"**{r['coinflip_net']:+,}** 🍬", f"{r['coinflip_wins']}/{flips} won ({r['coinflip_wins'] / flips:.0%}){jackpots}"
+            jackpots = f" · jackpots ×{r['coinflip_jackpots']}" if r["coinflip_jackpots"] else ""
+            return f"**{r['coinflip_net']:+,}**", f"{r['coinflip_wins']}/{flips} won ({r['coinflip_wins'] / flips:.0%}){jackpots}"
         if key == "blackjack":
             hands = r["blackjack_hands"]
-            naturals = f" · 🃏×{r['blackjack_naturals']}" if r["blackjack_naturals"] else ""
-            return f"**{r['blackjack_net']:+,}** 🍬", f"{r['blackjack_wins']}/{hands} won ({r['blackjack_wins'] / hands:.0%}){naturals}"
+            naturals = f" · naturals ×{r['blackjack_naturals']}" if r["blackjack_naturals"] else ""
+            return f"**{r['blackjack_net']:+,}**", f"{r['blackjack_wins']}/{hands} won ({r['blackjack_wins'] / hands:.0%}){naturals}"
         played = r["rps_wins"] + r["rps_losses"]
-        streak = f" · 🔥 W{r['rps_streak']}" if r["rps_streak"] >= 2 else ""
-        return f"**{r['rps_net']:+,}** 🍬", f"{r['rps_wins']}W-{r['rps_losses']}L ({r['rps_wins'] / played:.0%}){streak}"
+        streak = f" · streak W{r['rps_streak']}" if r["rps_streak"] >= 2 else ""
+        return f"**{r['rps_net']:+,}**", f"{r['rps_wins']}W-{r['rps_losses']}L ({r['rps_wins'] / played:.0%}){streak}"
 
     def _board_rows(self, key: str, rows) -> list[str]:
         """The full leaderboard: a name and number, with the small print on its own line below."""
@@ -560,18 +560,18 @@ class CandyCog(commands.Cog):
             if r["worker_count"]:
                 extras.append(f"{r['worker_count']} workers")
             suffix = f" *({', '.join(extras)})*" if extras else ""
-            return f"{r['candy']:,} 🍬{suffix}"
+            return f"{r['candy']:,}{suffix}"
         if key == "coinflip":
             flips = r["gambling_count"]
-            jackpots = f" · 🎰×{r['coinflip_jackpots']}" if r["coinflip_jackpots"] else ""
-            return f"{r['coinflip_net']:+,} 🍬 · {r['coinflip_wins']}/{flips} won ({r['coinflip_wins'] / flips:.0%}){jackpots}"
+            jackpots = f" · jackpots ×{r['coinflip_jackpots']}" if r["coinflip_jackpots"] else ""
+            return f"{r['coinflip_net']:+,} · {r['coinflip_wins']}/{flips} won ({r['coinflip_wins'] / flips:.0%}){jackpots}"
         if key == "blackjack":
             hands = r["blackjack_hands"]
-            naturals = f" · 🃏×{r['blackjack_naturals']}" if r["blackjack_naturals"] else ""
-            return f"{r['blackjack_net']:+,} 🍬 · {r['blackjack_wins']}/{hands} won ({r['blackjack_wins'] / hands:.0%}){naturals}"
+            naturals = f" · naturals ×{r['blackjack_naturals']}" if r["blackjack_naturals"] else ""
+            return f"{r['blackjack_net']:+,} · {r['blackjack_wins']}/{hands} won ({r['blackjack_wins'] / hands:.0%}){naturals}"
         played = r["rps_wins"] + r["rps_losses"]
-        streak = f" · 🔥 W{r['rps_streak']}" if r["rps_streak"] >= 2 else ""
-        return f"{r['rps_net']:+,} 🍬 · {r['rps_wins']}W-{r['rps_losses']}L ({r['rps_wins'] / played:.0%}){streak}"
+        streak = f" · streak W{r['rps_streak']}" if r["rps_streak"] >= 2 else ""
+        return f"{r['rps_net']:+,} · {r['rps_wins']}W-{r['rps_losses']}L ({r['rps_wins'] / played:.0%}){streak}"
 
     @candy.command(name="goals", description="Your path through the candy economy, one bonus at a time.")
     async def goals(self, ctx: commands.Context):
@@ -589,10 +589,10 @@ class CandyCog(commands.Cog):
             elif not next_shown:  # the one to go for: spelled out, with progress
                 next_shown = True
                 progress = f"{min(goal.stat(row), goal.target):,}/{goal.target:,}"
-                lines.append(f"\n▶️ **{goal.name}** · **+{goal.reward:,}** 🍬\n↳ {goal.hint} ({progress})\n")
+                lines.append(f"\n▶ **{goal.name}** · **+{goal.reward:,}** candy\n↳ {goal.hint} ({progress})\n")
             else:
-                lines.append(f"⬜ {goal.name} · +{goal.reward:,}")
-        embed = discord.Embed(title="🏆 Candy Goals", description="\n".join(lines).strip(), colour=_BLUE)
+                lines.append(f"☐ {goal.name} · +{goal.reward:,}")
+        embed = discord.Embed(title="Candy Goals", description="\n".join(lines).strip(), colour=_BLUE)
         if won:
             embed.add_field(
                 name="Just completed!",
@@ -608,16 +608,16 @@ class CandyCog(commands.Cog):
             return
         self._welcomed.add((ctx.guild.id, ctx.author.id))  # they're reading the guide: no need to welcome them as well
         await self.bot.db.candy_mark_welcomed(ctx.guild.id, ctx.author.id)
-        embed = discord.Embed(title="🍬 Candy event", colour=_BLUE)
+        embed = discord.Embed(title="Candy event", colour=_BLUE)
         embed.description = (
             "**New here? Start with these three:**\n"
-            f"1️⃣ `work` every {WORK_COOLDOWN_S // 60} minutes\n"
-            "2️⃣ `daily` once a day (a streak adds a bonus)\n"
-            "3️⃣ `goals`: a bonus for every step\n"
+            f"1. `work` every {WORK_COOLDOWN_S // 60} minutes\n"
+            "2. `daily` once a day (a streak adds a bonus)\n"
+            "3. `goals`: a bonus for every step\n"
             "Your `balance` card always ends with **What next?**"
         )
         embed.add_field(
-            name="💰 Earn",
+            name="Earn",
             value=(
                 f"`work` · {WORK_RANGE[0]}-{WORK_RANGE[1]} × multiplier, every {WORK_COOLDOWN_S // 60} min\n"
                 f"`daily` · {DAILY_RANGE[0]}-{DAILY_RANGE[1]} × multiplier, every {DAILY_COOLDOWN_S // 3600}h "
@@ -628,12 +628,12 @@ class CandyCog(commands.Cog):
             ),
             inline=False,
         )
-        embed.add_field(name="🛍️ Spend", value="`shop` · `buy <item>` · `inventory`", inline=False)
+        embed.add_field(name="Spend", value="`shop` · `buy <item>` · `inventory`", inline=False)
         embed.add_field(
-            name="🎲 Gamble",
+            name="Gamble",
             value=(
-                f"`coinflip <amount>` · {COINFLIP_WIN_CHANCE:.0%} to double, 1 win in {JACKPOT_ODDS} is a 🎰 {JACKPOT_MULT}x jackpot; "
-                f"a daily 🍀 +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
+                f"`coinflip <amount>` · {COINFLIP_WIN_CHANCE:.0%} to double, 1 win in {JACKPOT_ODDS} is a {JACKPOT_MULT}x jackpot; "
+                f"a daily +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
                 f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
                 "`/bj <bet>` · play the dealer, blackjack pays 3:2\n"
                 "`/rps <bet> [@user]` · rock-paper-scissors duels"
@@ -641,7 +641,7 @@ class CandyCog(commands.Cog):
             inline=False,
         )
         embed.add_field(
-            name="😈 Mischief",
+            name="Mischief",
             value=(
                 "`steal @user <amount>` · risky: about a fifth of their candy is a coin flip\n"
                 f"`shield <hours>` · blocks thieves, (workers + 1) × {SHIELD_COST_PER_WORKER_HOUR} per hour\n"
@@ -673,9 +673,9 @@ class CandyCog(commands.Cog):
         earned = random.randint(*WORK_RANGE) * int(row["multiplier"])
         if random.randint(0, RARE_GEM_ODDS - 1) == 0:
             earned = (earned + 20) * 20
-            title = f"🍬 You found a rare gem and earned {earned:,} candy! 🍬"
+            title = f"You found a rare gem and earned {earned:,} candy!"
         else:
-            title = f"🍬 You mined for gems and earned {earned:,} candy! 🍬"
+            title = f"You mined for gems and earned {earned:,} candy!"
         await db.candy_update(g, u, candy=earned, work_count=1)
         await self._reply(ctx, title, _GREEN)
 
@@ -696,7 +696,7 @@ class CandyCog(commands.Cog):
         earned = random.randint(*DAILY_RANGE) * int(row["multiplier"]) * (100 + bonus) // 100
         await db.candy_update(g, u, candy=earned)
         if streak > 1:
-            title = f"You've earned {earned:,} candy! 🔥 {streak}-day streak (+{bonus}%)"
+            title = f"You've earned {earned:,} candy! {streak}-day streak (+{bonus}%)"
         else:
             title = f"You've earned {earned:,} candy! Come back tomorrow to start a streak."
         await self._reply(ctx, title, _GREEN)
@@ -761,10 +761,10 @@ class CandyCog(commands.Cog):
             await self._reply(ctx, need_more(have, amount, "to bet that much"), _RED)
             return
         bonus, _lucky = settled
-        lucky_note = f" 🍀 (incl. {bonus:,} lucky bonus)" if bonus else ""
+        lucky_note = f" (incl. {bonus:,} lucky bonus)" if bonus else ""
         if jackpot:
             total = amount * JACKPOT_MULT + bonus
-            await self._reply(ctx, f"🎰 JACKPOT! You won {total:,} candy ({JACKPOT_MULT}x your bet)!{lucky_note}", _GOLD, detail=True)
+            await self._reply(ctx, f"JACKPOT! You won {total:,} candy ({JACKPOT_MULT}x your bet)!{lucky_note}", _GOLD, detail=True)
         elif won:
             await self._reply(ctx, f"You won {amount + bonus:,} candy!{lucky_note}", _GREEN, detail=True)
         else:
@@ -827,7 +827,7 @@ class CandyCog(commands.Cog):
         if random.random() < chance and await db.candy_transfer(g, member.id, u, amount):
             await db.candy_update(g, member.id, stolen_from=1)
             await db.candy_update(g, u, steals_won=1)
-            await self._reply(ctx, f"🍬 You stole {amount:,} candy from {member.display_name}! 🍬", _GREEN)
+            await self._reply(ctx, f"You stole {amount:,} candy from {member.display_name}!", _GREEN)
             return
 
         fine = min(FAILED_STEAL_FINE, int(robber["candy"]))
@@ -902,8 +902,8 @@ class CandyCog(commands.Cog):
         if item["role_id"]:
             small.append(f"grants <@&{item['role_id']}>")
         if item["available_until"]:
-            small.append(f"⏳ ends <t:{item['available_until']}:R>")
-        text = f"**#{item['id']} · {item['name']}** — **{item['price']:,}** 🍬"
+            small.append(f"ends <t:{item['available_until']}:R>")
+        text = f"**#{item['id']} · {item['name']}** — **{item['price']:,}** candy"
         if item["description"]:
             text += f"\n↳ {item['description']}"
         if small:
@@ -921,13 +921,13 @@ class CandyCog(commands.Cog):
             return
         row = await self.bot.db.candy_get(ctx.guild.id, ctx.author.id)
         embed = discord.Embed(
-            title="🛍️ Candy Shop",
+            title="Candy Shop",
             description="\n\n".join(self._item_line(i) for i in items),
             colour=_BLUE,
         )
         panel = await self._blackjack_panel(ctx)
         if panel:
-            embed.add_field(name="🃏 Top blackjack players", value=panel, inline=False)
+            embed.add_field(name="Top blackjack players", value=panel, inline=False)
         embed.set_footer(text=f"You have {row['candy']:,} candy • Buy with /buy <item>")
         await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
 
@@ -992,7 +992,7 @@ class CandyCog(commands.Cog):
             return
         todo = "Role granted automatically." if role else "**Perk — someone needs to hand this out.**"
         embed = discord.Embed(
-            title="🛍️ Shop purchase",
+            title="Shop purchase",
             description=f"{ctx.author.mention} bought **{item['name']}** for {item['price']:,} candy.\n{todo}",
             colour=_GREEN,
         )
@@ -1016,7 +1016,7 @@ class CandyCog(commands.Cog):
             qty = f" ×{r['quantity']}" if r["quantity"] > 1 else ""
             note = " *(no longer sold)*" if not r["active"] else ""
             lines.append(f"• **{r['name']}**{qty}{note}")
-        embed = discord.Embed(title=f"🎒 {target.display_name}'s inventory", description="\n".join(lines), colour=_BLUE)
+        embed = discord.Embed(title=f"{target.display_name}'s inventory", description="\n".join(lines), colour=_BLUE)
         await ctx.send(embed=embed)
 
     # ---- admin ----
@@ -1198,7 +1198,7 @@ class CandyCog(commands.Cog):
             await ctx.send("Nobody has bought a lottery ticket yet.", ephemeral=True)
             return
         winner, pot = result
-        await ctx.send(f"🎟️ The lottery has been drawn! <@{winner}> wins **{pot:,}** candy! 🍬")
+        await ctx.send(f"The lottery has been drawn! <@{winner}> wins **{pot:,}** candy!")
 
     @commands.hybrid_command(name="candystats", description="(Server managers) How the candy economy is doing.")
     @commands.guild_only()
@@ -1216,23 +1216,23 @@ class CandyCog(commands.Cog):
         n = int(st["players"])
         # Player nets are the mirror image of the house's result (RPS also removes its fee), so the signs are flipped.
         def house(net: int) -> str:
-            return f"{-net:+,} 🍬"
-        embed = discord.Embed(title="📊 Candy economy", colour=_BLUE)
+            return f"{-net:+,}"
+        embed = discord.Embed(title="Candy economy", colour=_BLUE)
         embed.description = (
-            f"👥 **{n:,}** players · **{int(st['active']):,}** active in the last 24h\n"
-            f"🍬 **{int(st['total']):,}** candy in circulation · average **{int(st['total']) // n:,}** · richest **{int(st['richest']):,}**\n"
-            f"👷 **{int(st['workers']):,}** workers hired · 🎟️ lottery pot **{pot:,}**"
+            f"**{n:,}** players · **{int(st['active']):,}** active in the last 24h\n"
+            f"**{int(st['total']):,}** candy in circulation · average **{int(st['total']) // n:,}** · richest **{int(st['richest']):,}**\n"
+            f"**{int(st['workers']):,}** workers hired · lottery pot **{pot:,}**"
         )
         embed.add_field(
-            name="🎲 Gambling (what the bot has won, + means players lost)",
+            name="Gambling (what the bot has won, + means players lost)",
             value=(
-                f"🪙 Coinflip · {int(st['flips']):,} flips · {house(int(st['coinflip_net']))}\n"
-                f"🃏 Blackjack · {int(st['bj_hands']):,} hands · {house(int(st['blackjack_net']))}\n"
-                f"✊ RPS · {int(st['rps_games']):,} matches · fees left the economy: {house(int(st['rps_net']))}"
+                f"Coinflip · {int(st['flips']):,} flips · {house(int(st['coinflip_net']))}\n"
+                f"Blackjack · {int(st['bj_hands']):,} hands · {house(int(st['blackjack_net']))}\n"
+                f"RPS · {int(st['rps_games']):,} matches · fees left the economy: {house(int(st['rps_net']))}"
             ),
             inline=False,
         )
-        embed.add_field(name="🏆 Richest five", value="\n".join(self._board_rows("balance", top)) or "-", inline=False)
+        embed.add_field(name="Richest five", value="\n".join(self._board_rows("balance", top)) or "-", inline=False)
         embed.set_footer(text="Growing fast? Raise prices or lower rewards. Shrinking? Do the opposite.")
         await ctx.send(embed=embed, ephemeral=True, allowed_mentions=_SAFE_MENTIONS)
 
@@ -1302,8 +1302,8 @@ class CandyCog(commands.Cog):
             timeout = min(self.bot.cfg.CANDY_DROP_INTERVAL_MINUTES * 60, 3600)
             view = _ClaimView(self, amount, timeout=timeout)
             embed = discord.Embed(
-                title="🎁 Happy Holidays!",
-                description=f"Be the first to press the button to claim **{amount:,}** candy! 🍬",
+                title="Happy Holidays!",
+                description=f"Be the first to press the button to claim **{amount:,}** candy!",
                 colour=_GREEN,
             )
             view.message = await channel.send(embed=embed, view=view)

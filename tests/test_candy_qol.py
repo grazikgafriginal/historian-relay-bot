@@ -75,13 +75,13 @@ def test_a_brand_new_players_first_card_welcomes_them_and_shows_what_is_ready_an
         cog, ctx, sent = build(db)
         await cog.work.callback(cog, ctx)
         embed = sent[0][0]
-        assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?"]   # First Shift just done
-        welcome = field(embed, "👋 Welcome to the candy event!")
+        assert names(embed) == ["Welcome to the candy event!", "Goal complete!", "What next?"]   # First Shift just done
+        welcome = field(embed, "Welcome to the candy event!")
         assert "1,000" in welcome and "/work" in welcome and "/candy goals" in welcome
-        nxt = field(embed, "▶ What next?")
-        assert "🟢 **Ready now:** `/daily`" in nxt                    # work was just used...
+        nxt = field(embed, "What next?")
+        assert "**Ready now:** `/daily`" in nxt                    # work was just used...
         assert "`/work` <t:" in nxt and ":R>" in nxt                  # ...so it shows when it's ready again
-        assert "🎯 **Goal:** Daily Grind: Claim your `/daily` (0/1) for **+100**" in nxt   # First Shift was just earned
+        assert "**Goal:** Daily Grind: Claim your `/daily` (0/1) for **+100**" in nxt   # First Shift was just earned
 
     scenario(body)
 
@@ -92,12 +92,12 @@ def test_the_welcome_is_shown_once_and_a_failed_command_does_not_use_it_up():
         await cog.upgrade.callback(cog, ctx)                               # can't afford it: a red reply
         assert sent[0][1] is True and "Welcome" not in " ".join(names(sent[0][0]))
         await cog.daily.callback(cog, ctx)                                 # first successful reply: welcome
-        assert "👋 Welcome to the candy event!" in names(sent[1][0])
+        assert "Welcome to the candy event!" in names(sent[1][0])
         await cog.work.callback(cog, ctx)
-        assert "👋 Welcome to the candy event!" not in names(sent[2][0])   # never again
+        assert "Welcome to the candy event!" not in names(sent[2][0])   # never again
         fresh, ctx2, sent2 = build(db, uid=1)                              # even after a bot restart (new cog, same db)
         await fresh.pay.callback(fresh, ctx2, member(9), 5)
-        assert "👋 Welcome to the candy event!" not in names(sent2[0][0])
+        assert "Welcome to the candy event!" not in names(sent2[0][0])
 
     scenario(body)
 
@@ -108,7 +108,7 @@ def test_reading_help_counts_as_the_welcome_and_existing_players_are_never_welco
         await cog.help_cmd.callback(cog, ctx)
         assert "New here? Start with these three" in sent[0][0].description
         await cog.work.callback(cog, ctx)
-        assert "👋 Welcome to the candy event!" not in names(sent[1][0])
+        assert "Welcome to the candy event!" not in names(sent[1][0])
 
     scenario(body)
 
@@ -141,22 +141,22 @@ def test_the_new_card_layout_is_compact_and_puts_income_first():
         embed = sent[0][0]
         lines = embed.description.split("\n")
         # 1 paid away, plus the goal bonuses this reply settles first: Hired Help (+100) and Climbing the Ladder (+500)
-        assert lines[0] == f"🍬 **{START - 1 + 100 + 500:,}** candy"
-        assert lines[1] == f"📈 **{4 * 2 * candy.WORKER_YIELD:,}**/hour · 4 worker(s) · **2x**"
-        assert lines[2].startswith("🔥 Streak **0**") and "🛡️ No shield" in lines[2] and len(lines) == 3
+        assert lines[0] == f"**{START - 1 + 100 + 500:,}** candy"
+        assert lines[1] == f"**{4 * 2 * candy.WORKER_YIELD:,}**/hour · 4 worker(s) · **2x**"
+        assert lines[2].startswith("Streak **0**") and "No shield" in lines[2] and len(lines) == 3
         assert embed.thumbnail.url == "http://x/a.png" and embed.footer.text is None
-        assert "💡 What to buy (🔒 = keep saving)" not in names(embed)
+        assert "What to buy (✅ = you can afford it)" not in names(embed)
 
         # /balance is the detailed card: adds the lucky-flip line, the trivia footer and the buy hint
         await cog.candy.callback(cog, ctx, None)
         full = sent[1][0]
-        assert full.description.split("\n")[3].startswith("🍀 Lucky flip:")
-        assert full.footer.text == "🎁 3 gifts · 🕵️ 2 steal attempts · 😬 robbed 1×"
-        assert "💡 What to buy (🔒 = keep saving)" in names(full)
+        assert full.description.split("\n")[3].startswith("Lucky flip:")
+        assert full.footer.text == "3 gifts claimed · 2 steal attempts · robbed 1×"
+        assert "What to buy (✅ = you can afford it)" in names(full)
 
         cog2, ctx2, sent2 = build(db, uid=2)
         await cog2.pay.callback(cog2, ctx2, member(9), 1)
-        assert "📈 No workers yet · **1x** multiplier" in sent2[0][0].description
+        assert "No workers yet · **1x** multiplier" in sent2[0][0].description
 
     scenario(body)
 
@@ -167,7 +167,7 @@ def test_looking_at_your_own_balance_shows_what_next_but_someone_elses_does_not(
         await db.candy_get(G, 1)
         await db.candy_get(G, 2)
         await cog.candy.callback(cog, ctx, None)
-        assert "▶ What next?" in names(sent[0][0])
+        assert "What next?" in names(sent[0][0])
         await cog.candy.callback(cog, ctx, member(2))                      # someone else's card: just their stats
         assert names(sent[1][0]) == []
 
@@ -179,16 +179,16 @@ def test_next_step_picks_what_is_ready_what_is_waiting_and_the_first_unfinished_
            "candy": 500, "gambling_count": 0, "steals_won": 0, "multiplier": 1, "daily_streak": 0}
     text = candy.CandyCog._next_step(row, {"first_shift"}, NOW)
     lines = text.split("\n")
-    assert lines[0] == "🟢 **Ready now:** `/daily`"
-    assert lines[1] == f"⏳ `/work` <t:{NOW - 100 + candy.WORK_COOLDOWN_S}:R>"
-    assert lines[2].startswith("🎯 **Goal:** Daily Grind")
+    assert lines[0] == "**Ready now:** `/daily`"
+    assert lines[1] == f"Waiting: `/work` <t:{NOW - 100 + candy.WORK_COOLDOWN_S}:R>"
+    assert lines[2].startswith("**Goal:** Daily Grind")
 
     both_ready = dict(row, last_work_ts=None)
-    assert candy.CandyCog._next_step(both_ready, set(), NOW).split("\n")[0] == "🟢 **Ready now:** `/work` · `/daily`"
+    assert candy.CandyCog._next_step(both_ready, set(), NOW).split("\n")[0] == "**Ready now:** `/work` · `/daily`"
 
     neither = dict(row, last_daily_ts=NOW - 10)
     first = candy.CandyCog._next_step(neither, set(), NOW).split("\n")[0]
-    assert first.startswith("⏳ `/work` <t:") and "`/daily` <t:" in first and "Ready now" not in first
+    assert first.startswith("Waiting: `/work` <t:") and "`/daily` <t:" in first and "Ready now" not in first
 
     # goals are suggested in order, skipping the finished ones, and progress is capped at the target
     row2 = dict(row, worker_count=30, candy=7000, multiplier=1)
@@ -198,7 +198,7 @@ def test_next_step_picks_what_is_ready_what_is_waiting_and_the_first_unfinished_
 
     everything = {g.id for g in candy.GOALS}
     last = candy.CandyCog._next_step(row, everything, NOW).split("\n")[-1]
-    assert last.startswith("🏆 Every goal is done!") and "/bj" in last
+    assert last.startswith("Every goal is done!") and "/bj" in last
 
 
 # ---------------------------------------------------------------- "you need N more"
@@ -235,14 +235,14 @@ def test_buy_hint_gives_real_payback_numbers_and_marks_what_is_affordable():
     row = {"candy": 100, "worker_count": 0, "multiplier": 1}
     lines = candy.CandyCog._buy_hint(row).split("\n")
     # first worker: 100 candy, 3/hour => 100/3 = 33.3 hours
-    assert lines[0] == "✅ **Next worker:** 100 🍬 → +3/hour (pays back in ~33h)"
-    assert lines[1] == "🔒 **Upgrade to 2x:** 3,000 🍬 → +90 per `work`"     # no workers yet, so nothing per hour
+    assert lines[0] == "✅ **Next worker:** 100 candy → +3/hour (pays back in ~33h)"
+    assert lines[1] == "**Upgrade to 2x:** 3,000 candy → +90 per `work`"     # no workers yet, so nothing per hour
     assert len(lines) == 2
 
     row = {"candy": 40, "worker_count": 4, "multiplier": 2}
     lines = candy.CandyCog._buy_hint(row).split("\n")
-    assert lines[0] == "🔒 **Next worker:** 200 🍬 → +6/hour (pays back in ~33h)"   # 100 + 4*25 = 200; 3 x 2 per hour
-    assert lines[1] == "🔒 **Upgrade to 3x:** 4,000 🍬 → +90 per `work`, +12/hour from your workers"
+    assert lines[0] == "**Next worker:** 200 candy → +6/hour (pays back in ~33h)"   # 100 + 4*25 = 200; 3 x 2 per hour
+    assert lines[1] == "**Upgrade to 3x:** 4,000 candy → +90 per `work`, +12/hour from your workers"
     assert len(lines) == 2                                                       # no extra "keep working" line any more
 
     rich = candy.CandyCog._buy_hint({"candy": 10**6, "worker_count": 10, "multiplier": 1})
@@ -255,7 +255,7 @@ def test_buy_hint_switches_to_days_for_slow_payback_and_disappears_when_everythi
     maxed = {"candy": 5, "worker_count": candy.MAX_WORKERS, "multiplier": candy.MAX_MULTIPLIER}
     assert candy.CandyCog._buy_hint(maxed) == ""
     only_upgrade = candy.CandyCog._buy_hint({"candy": 5, "worker_count": candy.MAX_WORKERS, "multiplier": 3})
-    assert only_upgrade.startswith("🔒 **Upgrade to 4x:**") and "Next worker" not in only_upgrade
+    assert only_upgrade.startswith("**Upgrade to 4x:**") and "Next worker" not in only_upgrade
 
 
 def test_the_hint_is_shown_on_your_own_card_only():
@@ -264,7 +264,7 @@ def test_the_hint_is_shown_on_your_own_card_only():
         await db.candy_get(G, 1)
         await db.candy_get(G, 2)
         await cog.candy.callback(cog, ctx, None)
-        assert "💡 What to buy (🔒 = keep saving)" in names(sent[0][0]) and "Next worker" in field(sent[0][0], "💡 What to buy (🔒 = keep saving)")
+        assert "What to buy (✅ = you can afford it)" in names(sent[0][0]) and "Next worker" in field(sent[0][0], "What to buy (✅ = you can afford it)")
         await cog.candy.callback(cog, ctx, member(2))
         assert names(sent[1][0]) == []
 
@@ -284,7 +284,7 @@ def test_a_streak_about_to_lapse_gets_its_own_warning_and_only_then():
     # claimed 40h ago: 8h left to keep the 5-day streak
     last = NOW - 40 * 3600
     warned = candy.CandyCog._next_step(dict(base, last_daily_ts=last), set(), NOW)
-    assert f"⚠️ **Claim `/daily` or lose your 5-day streak** <t:{last + 2 * day}:R>" in warned
+    assert f"**Claim `/daily` or lose your 5-day streak** <t:{last + 2 * day}:R>" in warned
     # a one-day streak isn't worth nagging about, and an already-lapsed one is gone
     assert "streak" not in candy.CandyCog._next_step(dict(base, daily_streak=1, last_daily_ts=last), set(), NOW)
     assert "streak" not in candy.CandyCog._next_step(dict(base, last_daily_ts=NOW - 50 * 3600), set(), NOW)

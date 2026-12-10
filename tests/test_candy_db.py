@@ -551,7 +551,7 @@ def test_losing_a_coinflip_still_settles_goals(monkeypatch):
         await cog.coinflip.callback(cog, ctx, 10)
 
         assert "lost" in sent[0].title
-        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!", "▶ What next?", "💡 What to buy (🔒 = keep saving)"]
+        assert [f.name for f in sent[0].fields] == ["Goal complete!", "What next?", "What to buy (✅ = you can afford it)"]
         assert "feeling_lucky" in await db.candy_goals_done(G, 1)
         assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 10 + 250  # lost 10, +250 bonus
 
@@ -912,13 +912,13 @@ def test_leaderboard_command_renders_each_board(monkeypatch):
         await db.candy_flip_settle(G, 1, amount=100, won=False, win_multiple=1, **kw)  # -100
         await cog.leaderboard.callback(cog, ctx, "coinflip")
         embed = sent[-1][1]
-        assert embed.title == "🪙 Coinflip Winnings"
-        assert "<@1> — **+200** 🍬\n↳ *1/2 won (50%) · 🎰×1*" in embed.description
+        assert embed.title == "Coinflip Winnings"
+        assert "<@1> — **+200**\n↳ *1/2 won (50%) · jackpots ×1*" in embed.description
         for u in (1, 2):  # u1 beats u2 twice
             await db.candy_rps_escrow(G, "m", u, 100, kind="player")
         await db.candy_rps_settle("m", 1, 2, fee_pct=5, performance_pct=10)
         await cog.leaderboard.callback(cog, ctx, "rps")
-        assert "<@1> — **+90** 🍬\n↳ *1W-0L (100%)*" in sent[-1][1].description and "<@2> — **-100** 🍬\n↳ *0W-1L (0%)*" in sent[-1][1].description
+        assert "<@1> — **+90**\n↳ *1W-0L (100%)*" in sent[-1][1].description and "<@2> — **-100**\n↳ *0W-1L (0%)*" in sent[-1][1].description
 
     run_with_db(body)
 

@@ -25,7 +25,7 @@ def test_candystats_is_for_managers_only_and_reports_the_economy():
         assert f"**{5000 + 1000:,}** candy in circulation · average **3,000** · richest **5,000**" in desc
         assert "**4** workers" in desc
         gambling = embed.fields[0].value
-        assert "7 flips · +300 🍬" in gambling and "3 hands · -150 🍬" in gambling   # the house won the flips, lost at blackjack
+        assert "7 flips · +300" in gambling and "3 hands · -150" in gambling   # the house won the flips, lost at blackjack
         assert "<@1>" in embed.fields[1].value
 
     scenario(body)

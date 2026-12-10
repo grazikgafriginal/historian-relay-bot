@@ -47,7 +47,7 @@ async def play(db, uid, payouts):
 
 
 def panel(embed):
-    return next((f for f in embed.fields if f.name == "🃏 Top blackjack players"), None)
+    return next((f for f in embed.fields if f.name == "Top blackjack players"), None)
 
 
 def test_an_empty_board_invites_people_to_play():

@@ -71,7 +71,7 @@ class _LobbyView(discord.ui.View):
         super().__init__(timeout=None)
         self.match = match
 
-    @discord.ui.button(label="Accept", emoji="⚔️", style=discord.ButtonStyle.success)
+    @discord.ui.button(label="Accept", style=discord.ButtonStyle.success)
     async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
         await self.match.on_accept(interaction)
 
@@ -96,7 +96,7 @@ class _BetView(discord.ui.View):
         super().__init__(timeout=None)
         for player in match.players:
             button = discord.ui.Button(
-                label=f"Bet on {player.display_name}"[:80], emoji="🎟️", style=discord.ButtonStyle.primary
+                label=f"Bet on {player.display_name}"[:80], style=discord.ButtonStyle.primary
             )
             button.callback = self._make_callback(match, player)
             self.add_item(button)
@@ -179,7 +179,7 @@ class RPSMatch:
         if wins + losses == 0:
             return "no matches yet"
         text = f"{wins}W-{losses}L ({wins / (wins + losses):.0%})"
-        return text + (f" 🔥 W{r['rps_streak']}" if r["rps_streak"] >= 2 else "")
+        return text + (f" · streak W{r['rps_streak']}" if r["rps_streak"] >= 2 else "")
 
     async def _edit(self, **kwargs) -> None:
         """Edit the match message; a failed edit (deleted message, rate limit) must never break the match."""
@@ -195,10 +195,10 @@ class RPSMatch:
     def lobby_embed(self) -> discord.Embed:
         who = self.target.mention if self.target else "anyone"
         embed = discord.Embed(
-            title="✊✋✌️ Rock-Paper-Scissors challenge!",
+            title="Rock-Paper-Scissors challenge",
             description=(
                 f"{self.challenger.mention} challenges {who}\n"
-                f"Best of 3 · **{self.bet:,}** 🍬 each · winner takes **{self.prize:,}** 🍬"
+                f"Best of 3 · **{self.bet:,}** candy each · winner takes **{self.prize:,}**"
             ),
             colour=_BLUE,
         )
@@ -209,10 +209,10 @@ class RPSMatch:
         a, b = self.players
         pa, pb = self._pool(a.id), self._pool(b.id)
         embed = discord.Embed(
-            title="🎟️ Place your bets!",
+            title="Place your bets",
             description=(
                 f"**{a.display_name}** vs **{b.display_name}**\n"
-                f"**{self.bet:,}** 🍬 each · winner takes **{self.prize:,}** 🍬\n"
+                f"**{self.bet:,}** candy each · winner takes **{self.prize:,}**\n"
                 f"Spectator betting closes <t:{self.betting_ends}:R>"
             ),
             colour=_GOLD,
@@ -220,7 +220,7 @@ class RPSMatch:
         for p, mine, other in ((a, pa, pb), (b, pb, pa)):
             odds = spectator_return_multiple(mine, other, FEE_PCT, PERFORMANCE_PCT)
             returns = f"~{odds:.2f}x if they win" if mine and other else "needs bets on both sides"
-            embed.add_field(name=p.display_name, value=f"{self._record(p.id)}\nBacked **{mine:,}** 🍬\n{returns}", inline=True)
+            embed.add_field(name=p.display_name, value=f"{self._record(p.id)}\nBacked **{mine:,}**\n{returns}", inline=True)
         embed.set_footer(
             text=f"Backers of the winner split the losing bets (a heavy favourite pays little) · max {SPECTATOR_MAX_X_STAKE}x the stake"
         )
@@ -232,7 +232,7 @@ class RPSMatch:
         embed = discord.Embed(title=f"Round {self.round_no} · first to {WINS_NEEDED}", colour=_BLUE)
         embed.description = score + ("\n\n" + "\n".join(self.history) if self.history else "")
         if not revealed:
-            locked = [f"✅ {p.display_name}" if p.id in self.moves else f"⏳ {p.display_name}" for p in (a, b)]
+            locked = [f"{p.display_name} (locked in)" if p.id in self.moves else f"{p.display_name} (waiting)" for p in (a, b)]
             embed.add_field(
                 name="Choose your throw below (only you can see your pick)",
                 value=" · ".join(locked) + f"\nPick within {ROUND_TIMEOUT_S}s or forfeit.",
@@ -439,23 +439,23 @@ class RPSMatch:
             return
         self._settled = True
         embed = discord.Embed(
-            title=f"🏆 {winner.display_name} wins!",
+            title=f"{winner.display_name} wins!",
             description="\n".join([how, *self.history]),
             colour=_GOLD,
         )
         embed.add_field(
             name="Prize",
-            value=f"{winner.mention} takes **{result.duel_prize:,}** 🍬"
-            + (f" + **{result.performance_bonus:,}** 🍬 from the crowd" if result.performance_bonus else ""),
+            value=f"{winner.mention} takes **{result.duel_prize:,}** candy"
+            + (f" + **{result.performance_bonus:,}** from the crowd" if result.performance_bonus else ""),
             inline=False,
         )
         if result.spectators_settled:
-            lines = [f"<@{uid}> **+{gain:,}** 🍬" for uid, gain in sorted(result.spectator_winnings.items(), key=lambda kv: -kv[1])[:8]]
+            lines = [f"<@{uid}> **+{gain:,}**" for uid, gain in sorted(result.spectator_winnings.items(), key=lambda kv: -kv[1])[:8]]
             embed.add_field(name="Spectators who backed the winner", value="\n".join(lines) or "-", inline=False)
         elif self.bets:
             embed.add_field(name="Spectators", value="Nobody was on both sides, so every bet was refunded.", inline=False)
         if result.fee:
-            embed.set_footer(text=f"{result.fee:,} 🍬 fee removed from the economy")
+            embed.set_footer(text=f"{result.fee:,} candy fee removed from the economy")
         await self._edit(embed=embed, view=None)
         await self._log_result(winner, loser, result, how, outcome)
 
@@ -542,7 +542,7 @@ class RPSMatch:
         other = next(p for p in self.players if p.id != side.id)
         odds = spectator_return_multiple(self._pool(side.id), self._pool(other.id), FEE_PCT, PERFORMANCE_PCT)
         await send(
-            f"🎟️ You bet **{self.bets[user.id][1]:,}** 🍬 on **{side.display_name}**. "
+            f"You bet **{self.bets[user.id][1]:,}** candy on **{side.display_name}**. "
             f"If they win it returns ~{odds:.2f}x right now (the odds shift as others bet).",
             ephemeral=True, delete_after=NOTICE_TTL_S,
         )

@@ -51,11 +51,11 @@ _GREY = discord.Colour.light_grey()
 
 # outcome -> (banner on the table, embed colour, headline)
 _LOOKS = {
-    "blackjack": ("BLACKJACK!", _GOLD, "🃏 **Blackjack!** Pays 3:2"),
-    "win": ("WIN", _GREEN, "🏆 **You win!**"),
-    "push": ("PUSH", _GREY, "🤝 **Push.** Your stake is returned"),
-    "lose": ("LOSE", _RED, "💸 **The dealer wins.**"),
-    "bust": ("BUST", _RED, "💥 **Bust!**"),
+    "blackjack": ("BLACKJACK!", _GOLD, "**Blackjack!** Pays 3:2"),
+    "win": ("WIN", _GREEN, "**You win!**"),
+    "push": ("PUSH", _GREY, "**Push.** Your stake is returned"),
+    "lose": ("LOSE", _RED, "**The dealer wins.**"),
+    "bust": ("BUST", _RED, "**Bust!**"),
 }
 
 
@@ -71,12 +71,12 @@ def _total(cards: list[Card]) -> str:
 def _hand_line(result: Result, dealer_total: int) -> str:
     """One line describing how a single hand ended (used when there are two hands)."""
     if result.outcome == "bust":
-        return f"💥 Bust. Lost **{result.stake:,}** 🍬"
+        return f"Bust. Lost **{result.stake:,}**"
     if result.outcome == "lose":
-        return f"💸 Dealer's **{dealer_total}** wins. Lost **{result.stake:,}** 🍬"
+        return f"Dealer's **{dealer_total}** wins. Lost **{result.stake:,}**"
     if result.outcome == "push":
-        return "🤝 Push. Stake returned"
-    return f"🏆 Won **{result.profit:,}** 🍬" + (" (dealer bust)" if dealer_total > 21 else "")
+        return "Push. Stake returned"
+    return f"Won **{result.profit:,}**" + (" (dealer bust)" if dealer_total > 21 else "")
 
 
 class _GameView(discord.ui.View):
@@ -86,17 +86,17 @@ class _GameView(discord.ui.View):
         super().__init__(timeout=None)  # the game runs its own idle timer
         self.game = game
         rnd, hand = game.round, game.round.current
-        hit = discord.ui.Button(label="Hit", emoji="➕", style=discord.ButtonStyle.primary)
-        stand = discord.ui.Button(label="Stand", emoji="✋", style=discord.ButtonStyle.secondary)
+        hit = discord.ui.Button(label="Hit", style=discord.ButtonStyle.primary)
+        stand = discord.ui.Button(label="Stand", style=discord.ButtonStyle.secondary)
         hit.callback, stand.callback = game.on_hit, game.on_stand
         self.add_item(hit)
         self.add_item(stand)
         if rnd.can_double():
-            double = discord.ui.Button(label=f"Double Down (+{hand.stake:,})", emoji="💰", style=discord.ButtonStyle.success)
+            double = discord.ui.Button(label=f"Double Down (+{hand.stake:,})", style=discord.ButtonStyle.success)
             double.callback = game.on_double
             self.add_item(double)
         if rnd.can_split():
-            split = discord.ui.Button(label=f"Split (+{hand.stake:,})", emoji="✂️", style=discord.ButtonStyle.success)
+            split = discord.ui.Button(label=f"Split (+{hand.stake:,})", style=discord.ButtonStyle.success)
             split.callback = game.on_split
             self.add_item(split)
 
@@ -149,30 +149,30 @@ class BlackjackGame:
                 result = results[0]
                 banner, colour, headline = _LOOKS[result.outcome]
                 if result.outcome == "bust":
-                    detail = f"You lose **{result.stake:,}** 🍬."
+                    detail = f"You lose **{result.stake:,}** candy."
                 elif result.outcome == "lose":
-                    detail = f"Dealer has **{dealer_total}**. You lose **{result.stake:,}** 🍬."
+                    detail = f"Dealer has **{dealer_total}**. You lose **{result.stake:,}** candy."
                 elif result.outcome == "push":
                     detail = f"Both on **{dealer_total}**." if not is_blackjack(hands[0].cards) else "Both have blackjack."
                 else:
-                    detail = f"You win **{result.profit:,}** 🍬."
+                    detail = f"You win **{result.profit:,}** candy."
                     if result.outcome == "win" and dealer_total > 21:
-                        banner, headline = "DEALER BUST", "🏆 **Dealer busts, you win!**"
+                        banner, headline = "DEALER BUST", "**Dealer busts, you win!**"
                 banners = [banner]
                 result_field = f"{headline}\n{detail}"
             else:
                 net = sum(r.profit for r in results)
                 colour = _GREEN if net > 0 else _RED if net < 0 else _GREY
                 banners = [_LOOKS[r.outcome][0] for r in results]
-                verdict = f"**Net {net:+,}** 🍬" if net else "**Even**: nothing won or lost"
+                verdict = f"**Net {net:+,}** candy" if net else "**Even**: nothing won or lost"
                 result_field = "\n".join([f"Hand {i + 1}: {_hand_line(r, dealer_total)}" for i, r in enumerate(results)] + [verdict])
 
-        embed = discord.Embed(title="🃏 Blackjack", colour=colour)
+        embed = discord.Embed(title="Blackjack", colour=colour)
         total_stake = rnd.total_stake
         if split:
-            bet = f"**{total_stake:,}** 🍬 over {len(hands)} hands"
+            bet = f"**{total_stake:,}** candy over {len(hands)} hands"
         else:
-            bet = f"**{total_stake:,}** 🍬" + (" (doubled)" if hands[0].doubled else "")
+            bet = f"**{total_stake:,}** candy" + (" (doubled)" if hands[0].doubled else "")
         embed.description = f"{self.user.mention} is playing for {bet}"
         art = self._render(dealer, hide_hole=hide_hole, banners=banners, active=rnd.active if live else None)
         if art is None:
@@ -257,12 +257,12 @@ class BlackjackGame:
             balance = (await self.db.candy_get(self.guild_id, self.user.id))["candy"]
             if settled is not None and settled != rnd.total_stake:  # can't happen; if it ever does, someone needs to see it
                 log.error("Blackjack stake mismatch: recorded %s, table %s", settled, rnd.total_stake)
-            note = "⏱️ Out of time, so you stood automatically. " if auto else ""
+            note = "Out of time, so you stood automatically. " if auto else ""
             stake0 = rnd.opening_stake
             again = f" · again: /bj {stake0}" if balance >= stake0 else ""   # the same bet, ready to retype
             if settled is None:  # the hand was refunded behind our back (e.g. the bot was shutting down)
                 await self._edit(**self._payload(
-                    hide_hole=False, footer=f"This hand was cancelled and your stake was returned. Balance: {balance:,} 🍬"))
+                    hide_hole=False, footer=f"This hand was cancelled and your stake was returned. Balance: {balance:,} candy"))
                 return
 
             # The reveal: hole card first, then each card the dealer draws, then the verdict.
@@ -273,7 +273,7 @@ class BlackjackGame:
                 await self._edit(**self._payload(dealer=base + drawn[:i], hide_hole=False, footer=note))
             if drawn or auto:
                 await asyncio.sleep(DEAL_DELAY_S / 2)
-            await self._edit(**self._payload(hide_hole=False, results=results, footer=f"{note}Balance: {balance:,} 🍬{again}"))
+            await self._edit(**self._payload(hide_hole=False, results=results, footer=f"{note}Balance: {balance:,} candy{again}"))
         finally:
             self.cog.forget(self)
 

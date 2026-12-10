@@ -433,7 +433,7 @@ def test_splitting_a_pair_plays_two_hands_and_pays_each_one_separately():
 
         final = ctx.msg.last()
         result = fields(final)["Result"]
-        assert "Hand 1: 🏆 Won **200**" in result and "Hand 2: 🏆 Won **100**" in result and "Net +300" in result
+        assert "Hand 1: Won **200**" in result and "Hand 2: Won **100**" in result and "Net +300" in result
         assert final.colour == discord.Colour.green()
         assert await bal(db, 1) == START + 300                          # 600 back on 300 staked
         row = await db.candy_get(G, 1)
@@ -452,7 +452,7 @@ def test_a_split_with_one_win_and_one_loss_nets_to_zero():
         await game.on_stand(click(u))                                    # 18 beats 17
         await game.on_stand(click(u))                                    # 17 pushes 17
         result = fields(ctx.msg.last())["Result"]
-        assert "Hand 1: 🏆" in result and "Hand 2: 🤝 Push" in result and "Net +100" in result
+        assert "Hand 1: Won" in result and "Hand 2: Push" in result and "Net +100" in result
         assert await bal(db, 1) == START + 100
 
     scenario(body)
@@ -480,7 +480,7 @@ def test_split_aces_get_one_card_each_and_a_21_pays_even_money_not_three_to_two(
         await game.on_split(click(u))
         assert game.done and cog._busy == set()                         # no decisions left, the dealer played at once
         result = fields(ctx.msg.last())["Result"]
-        assert "Hand 1: 🏆 Won **100**" in result and "Hand 2: 💸" in result and "Even" in result
+        assert "Hand 1: Won **100**" in result and "Hand 2: Dealer" in result and "Even" in result
         assert await bal(db, 1) == START
         row = await db.candy_get(G, 1)
         assert row["blackjack_naturals"] == 0 and row["blackjack_hands"] == 1
@@ -496,7 +496,7 @@ def test_both_split_hands_busting_ends_the_round_without_the_dealer_drawing():
         await game.on_hit(click(u))
         await game.on_hit(click(u))
         final = ctx.msg.last()
-        assert "Hand 1: 💥 Bust" in fields(final)["Result"] and "Hand 2: 💥 Bust" in fields(final)["Result"]
+        assert "Hand 1: Bust" in fields(final)["Result"] and "Hand 2: Bust" in fields(final)["Result"]
         assert alt(ctx.msg.edits[-1]).endswith("dealer has 10♥ 6♣.")          # it never drew
         assert await bal(db, 1) == START - 200 and final.colour == discord.Colour.red()
 

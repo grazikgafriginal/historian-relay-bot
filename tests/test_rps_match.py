@@ -159,7 +159,7 @@ def test_full_match_with_spectators_pays_out_exactly_and_conserves_candy():
         await throw(match, "paper", "rock", 2)       # round 2: A -> A wins 2-0
         await until(lambda: match.task.done())
 
-        assert match.message.last_embed().title == "🏆 P1 wins!"
+        assert match.message.last_embed().title == "P1 wins!"
         balances = {u: await bal(db, u) for u in range(1, 7)}
         assert balances[1] == START - 100 + 190 + 11   # duel prize + performance bonus from the crowd
         assert balances[2] == START - 100               # loser
@@ -188,7 +188,7 @@ def test_ties_replay_and_a_match_can_go_to_three_decisive_rounds():
         await throw(match, "rock", "paper", 3)         # B
         await throw(match, "scissors", "rock", 4)      # B wins 2-1
         await until(lambda: match.task.done())
-        assert match.message.last_embed().title == "🏆 P2 wins!"
+        assert match.message.last_embed().title == "P2 wins!"
         assert (await bal(db, 2), await bal(db, 1)) == (START + 90, START - 100)
 
     scenario(body)
@@ -221,7 +221,7 @@ def test_a_player_who_does_not_pick_forfeits():
         await until(lambda: match.phase == "playing" and match.accepting_moves)
         await match.on_move(click(member(1)), "rock")  # P2 never throws
         await until(lambda: match.task.done())
-        assert match.message.last_embed().title == "🏆 P1 wins!"
+        assert match.message.last_embed().title == "P1 wins!"
         assert "forfeits" in match.message.last_embed().description
         assert (await bal(db, 1), await bal(db, 2)) == (START + 90, START - 100)
 
@@ -361,7 +361,7 @@ def test_a_settled_result_is_never_overwritten_by_a_late_cancellation():
         await throw(match, "rock", "scissors", 2)
         await until(lambda: match.task.done())
         await match._abort("late cancel")  # e.g. a shutdown racing the end of the match
-        assert match.message.last_embed().title == "🏆 P1 wins!"
+        assert match.message.last_embed().title == "P1 wins!"
         assert await bal(db, 1) == START + 90
 
     scenario(body)
@@ -505,7 +505,7 @@ def test_a_broken_log_channel_never_affects_the_match_or_the_payout():
     async def body(db, cog, chan):
         # one backer on the winner and nobody on the loser: no spectator pool, so that bet is just refunded
         match = await play_match(cog, 1, 2, "rock", "rock", spectators=[(3, 1, "100")])
-        assert match.message.last_embed().title == "🏆 P1 wins!"  # the winner was still announced
+        assert match.message.last_embed().title == "P1 wins!"  # the winner was still announced
         assert await bal(db, 1) == START - 100 + 190 and await bal(db, 3) == START  # duel prize paid; the lone bet refunded
         assert cog._busy == set() and cog._matches == {}
 
