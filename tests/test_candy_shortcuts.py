@@ -30,7 +30,14 @@ def test_every_shortcut_registers_without_clashing_with_the_bot_s_other_commands
         assert set(SHORT) <= prefix and {"candy"} <= prefix               # prefix: !work, !balance, ... and !candy still works
         assert {"balance", "lb", "leaderboard", "cf", "coinflip", "inventory", "buy_worker"} <= {a for c in bot.commands for a in c.aliases}   # the old names still work with !
         assert "claim" not in top and "claim" in {a for c in bot.commands for a in c.aliases}   # /daily is the candy one; !claim still works
-        assert {"work", "daily", "hire", "flip", "top", "inv"} <= {c.name for c in bot.tree.get_command("candy").commands}   # long forms stay
+        slash_sub = {c.name for c in bot.tree.get_command("candy").commands}
+        assert not slash_sub & set(candy_shortcuts._DUPLICATES)           # each command is listed once in the slash menu...
+        assert {"goals", "help", "shield", "ticket", "pot", "pardon"} <= slash_sub   # ...and the rest of /candy is untouched
+        prefix_sub = {c.name for c in bot.get_command("candy").commands}
+        assert set(candy_shortcuts._DUPLICATES) - {"balance"} <= prefix_sub          # !candy work etc. still work
+
+        await bot.remove_cog("CandyShortcuts")                            # unloading puts the long forms back
+        assert set(candy_shortcuts._DUPLICATES) <= {c.name for c in bot.tree.get_command("candy").commands}
         await bot.remove_cog("CandyCog")                                  # stop its background loops before the test ends
         await bot.close()
 

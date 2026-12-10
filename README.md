@@ -245,7 +245,7 @@ Config (env or `CONFIG_JSON`):
 ## Candy event (`/candy`)
 A seasonal candy economy, ported from the HOE-bot Christmas event. **Off unless `CANDY_ENABLED=true`**
 (turn it back off when the season ends — balances stay in the database). Everything lives under one
-group, usable as `/candy <command>` or `!candy <command>` (bare `!candy` / `/candy balance` shows a
+group, usable as `!candy <command>` and, for the rarer ones, `/candy <command>` (bare `!candy` shows a
 balance; `/candy help` explains it in Discord):
 
 | Command | What it does |
@@ -273,12 +273,14 @@ richest), workers hired, the lottery pot, what the bot has won or lost at coinfl
 overall), and the richest five. Use it to see whether the economy is inflating before it gets out of hand.
 
 ### Short commands
-The everyday commands also work without the `candy` prefix, as slash or `!` commands: `work`, `daily` (the daily reward; `!claim` works too.
-GuessYear's daily challenge is now `!dailyguess` / `!dg`), `bal`, `flip`, `pay`, `steal`, `shop`, `buy`, `top`, `inv`,
-`hire` and `upgrade`. The slash names are the short ones; the longer words still work as `!` commands
-(`!balance`, `!coinflip`/`!cf`, `!leaderboard`/`!lb`, `!inventory`, `!buy_worker`, `!blackjack`), and `/blackjack` is now `/bj`. They run the same code as `/candy ...`, so cooldowns, channel limits and goals behave
-identically, and the long forms keep working. Set `CANDY_SHORTCUTS_ENABLED=false` to turn the short forms off, for example if
-another bot in the server answers the same `!` words.
+The everyday commands are top-level, as slash or `!` commands: `work`, `daily` (`!claim` works too), `bal`, `flip`, `pay`,
+`steal`, `shop`, `buy`, `top`, `inv`, `hire` and `upgrade`. In the slash menu each is listed **once**, under its short name: the
+long `/candy work`-style duplicates are removed. The rarer ones stay under `/candy` (`goals`, `help`, `ticket`, `pot`, `shield`,
+`pardon` and the manager commands). The `!` side is unchanged and accepts the long names as aliases (`!candy work`, `!balance`,
+`!coinflip`/`!cf`, `!leaderboard`/`!lb`, `!inventory`, `!buy_worker`, `!blackjack`). GuessYear's daily challenge is
+`!dailyguess` / `!dg`. Set `CANDY_SHORTCUTS_ENABLED=false` to turn the short forms off (the long `/candy ...` entries then
+come back), for example if another bot in the server answers the same `!` words; the hints in cards will still name the short
+commands, so only do that if you have to.
 
 ### Guidance for players
 The economy is meant to explain itself:

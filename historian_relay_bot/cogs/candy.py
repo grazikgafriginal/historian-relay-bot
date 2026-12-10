@@ -27,7 +27,7 @@ log = logging.getLogger("historian_relay.candy")
 # --- Economy tuning (ported from the original candy event; see README) ---
 WORK_COOLDOWN_S = 5 * 60
 WORK_RANGE = (60, 120)  # x multiplier (avg 90; was 50-100, avg 75)
-RARE_GEM_ODDS = 101  # 1-in-101 chance of a rare gem on /candy work
+RARE_GEM_ODDS = 101  # 1-in-101 chance of a rare gem on /work
 DAILY_COOLDOWN_S = 20 * 3600
 DAILY_RANGE = (600, 1800)  # x multiplier (avg 1200; was 500-1500, avg 1000), before the streak bonus
 # Upgrade price = BASE + STEP x your current multiplier. The first upgrade (1x -> 2x) costs 3000, but the price climbs
@@ -38,7 +38,7 @@ UPGRADE_STEP_COST = 1000  # x current multiplier
 MAX_MULTIPLIER = 10
 # Workers. Tuned with a simulation of a casual player (~1800 candy/day of active play, spent greedily on whichever of
 # workers/upgrades pays back fastest). Passive income should be the *safe, slower* option, so it's deliberately kept
-# below active play (work/daily) and well below what a risky play like /candy coinflip can swing. Targets: the first
+# below active play (work/daily) and well below what a risky play like /flip can swing. Targets: the first
 # worker pays for itself in about a day and a half and 5 of them are worth about a third of a /daily, so they matter
 # immediately; each extra worker costs more (so there's a real "when do I stop?" decision); and because worker pay
 # scales with your multiplier, upgrading makes the expensive late workers worth it.
@@ -62,9 +62,9 @@ SHOP_BOARD_SIZE = 3  # players shown in the shop's blackjack panel
 
 WELCOME_TEXT = (
     "You start with **1,000** candy. Three steps:\n"
-    "1️⃣ `/candy work` every 5 min, `/candy daily` once a day\n"
+    "1️⃣ `/work` every 5 min, `/daily` once a day\n"
     "2️⃣ `/candy goals`: a bonus for every step\n"
-    "3️⃣ Spend on `/candy hire` and `/candy upgrade`\n"
+    "3️⃣ Spend on `/hire` and `/upgrade`\n"
     "Each card ends with **What next?** · `/candy help` lists everything."
 )
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
@@ -135,14 +135,14 @@ class Goal:
 # The player's path through the economy, in the order you'd naturally discover it: earn -> hire -> save ->
 # gamble -> steal -> upgrade -> commit -> scale -> master. Each one teaches the next mechanic and pays a one-time bonus.
 GOALS: list[Goal] = [
-    Goal("first_shift", "First Shift", "Use `/candy work`", 50, lambda r: r["work_count"], 1),
-    Goal("daily_grind", "Daily Grind", "Claim your `/candy daily`", 100, lambda r: r["best_streak"], 1),
-    Goal("hired_help", "Hired Help", "Buy a worker: `/candy hire`", 100, lambda r: r["worker_count"], 1),
+    Goal("first_shift", "First Shift", "Use `/work`", 50, lambda r: r["work_count"], 1),
+    Goal("daily_grind", "Daily Grind", "Claim your `/daily`", 100, lambda r: r["best_streak"], 1),
+    Goal("hired_help", "Hired Help", "Buy a worker: `/hire`", 100, lambda r: r["worker_count"], 1),
     Goal("nest_egg", "Nest Egg", "Hold 5,000 candy at once", 500, lambda r: r["candy"], 5000),
     Goal("feeling_lucky", "Feeling Lucky", "Take a gamble: `/flip` 5 times", 250, lambda r: r["gambling_count"], 5),
-    Goal("sticky_fingers", "Sticky Fingers", "Pull off a `/candy steal`", 300, lambda r: r["steals_won"], 1),
-    Goal("climbing", "Climbing the Ladder", "Reach a 2x multiplier: `/candy upgrade`", 500, lambda r: r["multiplier"], 2),
-    Goal("dedicated", "Dedicated", "Keep a 7-day `/candy daily` streak", 1000, lambda r: r["best_streak"], 7),
+    Goal("sticky_fingers", "Sticky Fingers", "Pull off a `/steal`", 300, lambda r: r["steals_won"], 1),
+    Goal("climbing", "Climbing the Ladder", "Reach a 2x multiplier: `/upgrade`", 500, lambda r: r["multiplier"], 2),
+    Goal("dedicated", "Dedicated", "Keep a 7-day `/daily` streak", 1000, lambda r: r["best_streak"], 7),
     Goal("small_business", "Small Business", "Employ 25 workers", 1500, lambda r: r["worker_count"], 25),
     Goal("candy_baron", "Candy Baron", "Reach a 5x multiplier", 3000, lambda r: r["multiplier"], 5),
     Goal("maxed_out", "Maxed Out", f"Reach the maximum {MAX_MULTIPLIER}x multiplier", 8000, lambda r: r["multiplier"], MAX_MULTIPLIER),
@@ -330,10 +330,10 @@ class CandyCog(commands.Cog):
         work_at = (row["last_work_ts"] or 0) + WORK_COOLDOWN_S
         daily_at = (row["last_daily_ts"] or 0) + DAILY_COOLDOWN_S
         ready = [cmd for cmd, at in (("work", work_at), ("daily", daily_at)) if at <= now]
-        waiting = [f"`/candy {cmd}` <t:{at}:R>" for cmd, at in (("work", work_at), ("daily", daily_at)) if at > now]
+        waiting = [f"`/{cmd}` <t:{at}:R>" for cmd, at in (("work", work_at), ("daily", daily_at)) if at > now]
         parts = []
         if ready:
-            parts.append("🟢 **Ready now:** " + " · ".join(f"`/candy {cmd}`" for cmd in ready))
+            parts.append("🟢 **Ready now:** " + " · ".join(f"`/{cmd}`" for cmd in ready))
         if waiting:
             parts.append("⏳ " + " · ".join(waiting))
         # A streak that is about to lapse is the one thing a player can't undo, so it gets a warning of its own.
@@ -341,7 +341,7 @@ class CandyCog(commands.Cog):
         if last and row["daily_streak"] >= 2 and daily_at <= now:
             ends = last + STREAK_WINDOW_S
             if now < ends <= now + STREAK_WARN_S:
-                parts.append(f"⚠️ **Claim `/candy daily` or lose your {row['daily_streak']}-day streak** <t:{ends}:R>")
+                parts.append(f"⚠️ **Claim `/daily` or lose your {row['daily_streak']}-day streak** <t:{ends}:R>")
         goal = next((g for g in GOALS if g.id not in done), None)
         if goal is None:
             parts.append("🏆 Every goal is done! Climb the `/top`, or try `/bj` and `/rps`.")
@@ -477,7 +477,7 @@ class CandyCog(commands.Cog):
         top = await db.candy_top(g, LEADERBOARD_SIZE, key)
         if not top:
             empty = {
-                "balance": "Nobody has any candy yet. Be the first with `/candy work`!",
+                "balance": "Nobody has any candy yet. Be the first with `/work`!",
                 "coinflip": "Nobody has flipped a coin yet. Try `/flip`!",
                 "rps": "Nobody has played rock-paper-scissors yet. Start a match with `/rps`!",
                 "blackjack": "Nobody has played blackjack yet. Deal a hand with `/bj`!",
@@ -651,7 +651,7 @@ class CandyCog(commands.Cog):
             inline=False,
         )
         if getattr(self.bot.cfg, "CANDY_SHORTCUTS_ENABLED", True):
-            embed.set_footer(text="Type them short: /work, !bal, !flip 100, !top · or in full: /candy work")
+            embed.set_footer(text="Type them short: /work, !bal, !flip 100, !top · or in full: /work")
         else:
             embed.set_footer(text="Use them as /candy <command> or !candy <command>")
         await ctx.send(embed=embed)
@@ -928,18 +928,18 @@ class CandyCog(commands.Cog):
         panel = await self._blackjack_panel(ctx)
         if panel:
             embed.add_field(name="🃏 Top blackjack players", value=panel, inline=False)
-        embed.set_footer(text=f"You have {row['candy']:,} candy • Buy with /candy buy <item>")
+        embed.set_footer(text=f"You have {row['candy']:,} candy • Buy with /buy <item>")
         await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
 
     @candy.command(name="buy", description="Buy something from the candy shop.")
-    @app_commands.describe(item="The item's name (or its # number from /candy shop)")
+    @app_commands.describe(item="The item's name (or its # number from /shop)")
     async def buy(self, ctx: commands.Context, *, item: str):
         if not await self._gate(ctx):
             return
         db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
         found = await db.candy_shop_find(g, item)
         if found is None:
-            await self._reply(ctx, f"There's no item called \"{item[:60]}\" in the shop. Try /candy shop.", _RED)
+            await self._reply(ctx, f"There's no item called \"{item[:60]}\" in the shop. Try /shop.", _RED)
             return
 
         role = ctx.guild.get_role(int(found["role_id"])) if found["role_id"] else None
@@ -1009,7 +1009,7 @@ class CandyCog(commands.Cog):
         rows = await self.bot.db.candy_inventory(ctx.guild.id, target.id)
         who = "You haven't" if target.id == ctx.author.id else f"{target.display_name} hasn't"
         if not rows:
-            await ctx.send(f"{who} bought anything yet. Browse the `/candy shop`!", ephemeral=True)
+            await ctx.send(f"{who} bought anything yet. Browse the `/shop`!", ephemeral=True)
             return
         lines = []
         for r in rows:

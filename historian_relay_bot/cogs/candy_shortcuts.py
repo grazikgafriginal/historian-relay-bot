@@ -18,9 +18,29 @@ from discord.ext import commands
 from .candy import MAX_AMOUNT, MAX_WORKERS, CandyCog
 
 
+# `/candy <name>` slash entries that a shortcut replaces. Only the slash side goes: `!candy work` etc. keep working.
+_DUPLICATES = ("balance", "work", "daily", "hire", "upgrade", "flip", "pay", "steal", "shop", "buy", "top", "inv")
+
+
 class CandyShortcuts(commands.Cog):
     def __init__(self, bot):
         self.bot = bot
+        self._hidden: list = []
+
+    async def cog_load(self) -> None:
+        """Take the long `/candy work`-style entries out of the slash menu so each command is listed once, short."""
+        group = self._candy().candy.app_command
+        for name in _DUPLICATES:
+            cmd = group.get_command(name)
+            if cmd is not None:
+                group.remove_command(name)
+                self._hidden.append(cmd)
+
+    async def cog_unload(self) -> None:
+        group = self._candy().candy.app_command
+        for cmd in self._hidden:
+            group.add_command(cmd)
+        self._hidden.clear()
 
     def _candy(self) -> CandyCog:
         cog = self.bot.get_cog("CandyCog")

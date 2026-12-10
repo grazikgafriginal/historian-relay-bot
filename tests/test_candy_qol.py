@@ -77,11 +77,11 @@ def test_a_brand_new_players_first_card_welcomes_them_and_shows_what_is_ready_an
         embed = sent[0][0]
         assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?"]   # First Shift just done
         welcome = field(embed, "👋 Welcome to the candy event!")
-        assert "1,000" in welcome and "/candy work" in welcome and "/candy goals" in welcome
+        assert "1,000" in welcome and "/work" in welcome and "/candy goals" in welcome
         nxt = field(embed, "▶ What next?")
-        assert "🟢 **Ready now:** `/candy daily`" in nxt                    # work was just used...
-        assert "`/candy work` <t:" in nxt and ":R>" in nxt                  # ...so it shows when it's ready again
-        assert "🎯 **Goal:** Daily Grind: Claim your `/candy daily` (0/1) for **+100**" in nxt   # First Shift was just earned
+        assert "🟢 **Ready now:** `/daily`" in nxt                    # work was just used...
+        assert "`/work` <t:" in nxt and ":R>" in nxt                  # ...so it shows when it's ready again
+        assert "🎯 **Goal:** Daily Grind: Claim your `/daily` (0/1) for **+100**" in nxt   # First Shift was just earned
 
     scenario(body)
 
@@ -179,16 +179,16 @@ def test_next_step_picks_what_is_ready_what_is_waiting_and_the_first_unfinished_
            "candy": 500, "gambling_count": 0, "steals_won": 0, "multiplier": 1, "daily_streak": 0}
     text = candy.CandyCog._next_step(row, {"first_shift"}, NOW)
     lines = text.split("\n")
-    assert lines[0] == "🟢 **Ready now:** `/candy daily`"
-    assert lines[1] == f"⏳ `/candy work` <t:{NOW - 100 + candy.WORK_COOLDOWN_S}:R>"
+    assert lines[0] == "🟢 **Ready now:** `/daily`"
+    assert lines[1] == f"⏳ `/work` <t:{NOW - 100 + candy.WORK_COOLDOWN_S}:R>"
     assert lines[2].startswith("🎯 **Goal:** Daily Grind")
 
     both_ready = dict(row, last_work_ts=None)
-    assert candy.CandyCog._next_step(both_ready, set(), NOW).split("\n")[0] == "🟢 **Ready now:** `/candy work` · `/candy daily`"
+    assert candy.CandyCog._next_step(both_ready, set(), NOW).split("\n")[0] == "🟢 **Ready now:** `/work` · `/daily`"
 
     neither = dict(row, last_daily_ts=NOW - 10)
     first = candy.CandyCog._next_step(neither, set(), NOW).split("\n")[0]
-    assert first.startswith("⏳ `/candy work` <t:") and "`/candy daily` <t:" in first and "Ready now" not in first
+    assert first.startswith("⏳ `/work` <t:") and "`/daily` <t:" in first and "Ready now" not in first
 
     # goals are suggested in order, skipping the finished ones, and progress is capped at the target
     row2 = dict(row, worker_count=30, candy=7000, multiplier=1)
@@ -284,7 +284,7 @@ def test_a_streak_about_to_lapse_gets_its_own_warning_and_only_then():
     # claimed 40h ago: 8h left to keep the 5-day streak
     last = NOW - 40 * 3600
     warned = candy.CandyCog._next_step(dict(base, last_daily_ts=last), set(), NOW)
-    assert f"⚠️ **Claim `/candy daily` or lose your 5-day streak** <t:{last + 2 * day}:R>" in warned
+    assert f"⚠️ **Claim `/daily` or lose your 5-day streak** <t:{last + 2 * day}:R>" in warned
     # a one-day streak isn't worth nagging about, and an already-lapsed one is gone
     assert "streak" not in candy.CandyCog._next_step(dict(base, daily_streak=1, last_daily_ts=last), set(), NOW)
     assert "streak" not in candy.CandyCog._next_step(dict(base, last_daily_ts=NOW - 50 * 3600), set(), NOW)
