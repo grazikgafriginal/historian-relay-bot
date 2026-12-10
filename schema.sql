@@ -334,6 +334,9 @@ CREATE TABLE IF NOT EXISTS candy_users (
   gifts_claimed INTEGER NOT NULL DEFAULT 0,
   work_count INTEGER NOT NULL DEFAULT 0,
   gambling_count INTEGER NOT NULL DEFAULT 0,
+  steals_won INTEGER NOT NULL DEFAULT 0,
+  daily_streak INTEGER NOT NULL DEFAULT 0,
+  best_streak INTEGER NOT NULL DEFAULT 0,
 
   shield_until INTEGER NOT NULL DEFAULT 0,
   last_work_ts INTEGER,
@@ -361,6 +364,7 @@ CREATE TABLE IF NOT EXISTS candy_shop_items (
   price INTEGER NOT NULL,
   role_id TEXT,
   stock INTEGER,
+  available_until INTEGER,  -- NULL = always available; otherwise a unix time after which it can't be bought
   active INTEGER NOT NULL DEFAULT 1,
   created_at INTEGER NOT NULL
 );
@@ -373,4 +377,14 @@ CREATE TABLE IF NOT EXISTS candy_inventory (
   item_id INTEGER NOT NULL,
   quantity INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (guild_id, user_id, item_id)
+);
+
+-- One row per goal a player has completed (see GOALS in cogs/candy.py). The unique key makes
+-- the reward payable exactly once, even if two commands complete the goal at the same moment.
+CREATE TABLE IF NOT EXISTS candy_goals (
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  goal_id TEXT NOT NULL,
+  achieved_at INTEGER NOT NULL,
+  PRIMARY KEY (guild_id, user_id, goal_id)
 );

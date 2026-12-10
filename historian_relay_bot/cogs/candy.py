@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import datetime
 import logging
 import math
 import random
-from typing import Optional
+from dataclasses import dataclass
+from typing import Any, Callable, Optional
 
 import discord
 from discord import app_commands
@@ -27,6 +29,9 @@ MAX_WORKERS = 100
 SHIELD_COST_PER_WORKER_HOUR = 5  # x (workers + 1) x hours
 MAX_SHIELD_HOURS = 720
 PARDON_COST = 1000
+STREAK_WINDOW_S = 48 * 3600  # claim again within this long and the streak continues
+STREAK_BONUS_PCT = 10  # extra daily reward per streak day after the first...
+STREAK_MAX_STEPS = 10  # ...up to +100%
 FAILED_STEAL_FINE = 300
 DROP_RANGE = (1000, 5000)
 LEADERBOARD_SIZE = 10
@@ -34,6 +39,62 @@ _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 # Render <@id> mentions as names without pinging anyone.
 _SAFE_MENTIONS = discord.AllowedMentions.none()
 MAX_AMOUNT = 1_000_000_000
+
+# Perks added by /candy shop_seed. (name, price, stock or None, description). None are role items, since those need
+# a role id from your server; add those with /candy shop_add. Priced against the economy: `work` pays ~75 per
+# 5 min, `daily` ~1000, and an upgrade costs 3000+.
+STARTER_ITEMS: list[tuple[str, int, Optional[int], str]] = [
+    ("Bragging Rights", 200, None, "A pure flex. Proof you spent candy on absolutely nothing."),
+    ("Trivia Request", 500, None, "Request a GuessYear trivia question on a topic of your choice."),
+    ("Server Shout-Out", 750, None, "The mods give you a shout-out in the server."),
+    ("Topic of the Day", 1500, None, "Pick a discussion topic for a future Topic of the Day."),
+    ("Golden Candy Trophy", 5000, 3, "The ultimate status symbol. Only 3 exist."),
+]
+
+# Festive colour roles created by /candy shop_seed (name, hex colour, price, stock). Sold only until the season ends.
+CHRISTMAS_COLOURS: list[tuple[str, int, int, Optional[int]]] = [
+    ("Candy Cane Red", 0xD42426, 1500, None),
+    ("Evergreen", 0x165B33, 1500, None),
+    ("Frosty Blue", 0x8FD3F4, 1500, None),
+    ("Gingerbread", 0xB5651D, 2000, None),
+    ("Gold Tinsel", 0xFFD700, 4000, 10),
+]
+
+
+@dataclass(frozen=True)
+class Goal:
+    id: str
+    name: str
+    hint: str  # what to do, phrased as the command that makes progress
+    reward: int  # one-time candy bonus
+    stat: Callable[[Any], int]  # reads progress from the player's account row
+    target: int
+
+
+# The player's path through the economy, in the order you'd naturally discover it: earn -> hire -> save ->
+# steal -> upgrade -> commit -> scale -> master. Each one teaches the next mechanic and pays a one-time bonus.
+GOALS: list[Goal] = [
+    Goal("first_shift", "First Shift", "Use `/candy work`", 50, lambda r: r["work_count"], 1),
+    Goal("daily_grind", "Daily Grind", "Claim your `/candy daily`", 100, lambda r: r["best_streak"], 1),
+    Goal("hired_help", "Hired Help", "Buy a worker: `/candy buy_worker`", 100, lambda r: r["worker_count"], 1),
+    Goal("nest_egg", "Nest Egg", "Hold 5,000 candy at once", 500, lambda r: r["candy"], 5000),
+    Goal("sticky_fingers", "Sticky Fingers", "Pull off a `/candy steal`", 300, lambda r: r["steals_won"], 1),
+    Goal("climbing", "Climbing the Ladder", "Reach a 2x multiplier: `/candy upgrade`", 500, lambda r: r["multiplier"], 2),
+    Goal("dedicated", "Dedicated", "Keep a 7-day `/candy daily` streak", 1000, lambda r: r["best_streak"], 7),
+    Goal("small_business", "Small Business", "Employ 25 workers", 1500, lambda r: r["worker_count"], 25),
+    Goal("candy_baron", "Candy Baron", "Reach a 5x multiplier", 3000, lambda r: r["multiplier"], 5),
+    Goal("maxed_out", "Maxed Out", f"Reach the maximum {MAX_MULTIPLIER}x multiplier", 8000, lambda r: r["multiplier"], MAX_MULTIPLIER),
+]
+
+
+def _parse_last_day(text: str) -> int:
+    """'YYYY-MM-DD' (UTC) -> unix time when sales end, i.e. the *end* of that day."""
+    day = datetime.date.fromisoformat(text.strip())
+    end = datetime.datetime.combine(day + datetime.timedelta(days=1), datetime.time.min, tzinfo=datetime.timezone.utc)
+    if end.timestamp() <= now_ts():
+        raise ValueError("that day has already passed")
+    return int(end.timestamp())
+
 
 # A shop must never be able to hand out moderation power, even if a manager picks such a role by mistake.
 _DANGEROUS_PERMS = (
@@ -89,11 +150,11 @@ class _ClaimView(discord.ui.View):
             self.claimed = False
             raise
         self.stop()
-        embed = discord.Embed(
-            title="🎁 Gift claimed!",
-            description=f"🍬 **{interaction.user.display_name}** claimed **{self.amount:,}** candy! 🍬",
-            colour=_GREEN,
-        )
+        description = f"🍬 **{interaction.user.display_name}** claimed **{self.amount:,}** candy! 🍬"
+        won = await self.cog._award_goals(interaction.guild_id, interaction.user.id)
+        if won:
+            description += "\n🏆 **Goal complete:** " + ", ".join(f"{g.name} (+{g.reward:,})" for g in won)
+        embed = discord.Embed(title="🎁 Gift claimed!", description=description, colour=_GREEN)
         await interaction.response.edit_message(embed=embed, view=None)
 
     async def on_timeout(self) -> None:
@@ -157,6 +218,9 @@ class CandyCog(commands.Cog):
     def _profile_embed(self, member: discord.abc.User, row, title: str, colour: discord.Colour) -> discord.Embed:
         now = now_ts()
         shield = f"Shielded until <t:{row['shield_until']}:R>" if row["shield_until"] > now else "No active shield"
+        # A streak that has already lapsed (no claim in the window) is shown as 0; it resets on the next claim.
+        live = row["last_daily_ts"] is not None and now - row["last_daily_ts"] < STREAK_WINDOW_S
+        streak = row["daily_streak"] if live else 0
         description = (
             f"**{member.display_name}**'s balance: {row['candy']:,} candy 🍬\n"
             f"Stealing attempts: {row['stealing_attempts']}\n"
@@ -164,6 +228,7 @@ class CandyCog(commands.Cog):
             f"Number of gifts claimed: {row['gifts_claimed']}\n"
             f"This user has been robbed {row['stolen_from']} time(s).\n"
             f"This user has {row['worker_count']} worker(s).\n"
+            f"Daily streak: {streak} day(s) 🔥 (best {row['best_streak']})\n"
             f"{shield}"
         )
         embed = discord.Embed(title=title, description=description, colour=colour)
@@ -173,8 +238,35 @@ class CandyCog(commands.Cog):
     async def _reply(self, ctx: commands.Context, title: str, colour: discord.Colour, member: Optional[discord.abc.User] = None):
         """Send `title` above a profile card (the caller's by default). Failures are ephemeral on slash."""
         member = member or ctx.author
+        # Every successful action by the player passes through here, so this one hook is what lets any
+        # command complete a goal. Goals are settled *before* the card is built so the balance shown is final.
+        won = []
+        if colour != _RED and member.id == ctx.author.id:
+            won = await self._award_goals(ctx.guild.id, member.id)
         row = await self.bot.db.candy_get(ctx.guild.id, member.id)
-        await ctx.send(embed=self._profile_embed(member, row, title, colour), ephemeral=(colour == _RED))
+        embed = self._profile_embed(member, row, title, colour)
+        if won:
+            embed.add_field(
+                name="🏆 Goal complete!",
+                value="\n".join(f"**{g.name}** — +{g.reward:,} candy" for g in won),
+                inline=False,
+            )
+        await ctx.send(embed=embed, ephemeral=(colour == _RED))
+
+    async def _award_goals(self, guild_id: int, user_id: int) -> list[Goal]:
+        """Complete (and pay for) every goal the player has now reached. Returns the newly completed ones."""
+        db = self.bot.db
+        won: list[Goal] = []
+        # A goal's bonus can itself push the balance over another goal's line, so repeat until nothing new lands.
+        for _ in range(len(GOALS)):
+            row = await db.candy_get(guild_id, user_id)
+            done = await db.candy_goals_done(guild_id, user_id)
+            fresh = [g for g in GOALS if g.id not in done and g.stat(row) >= g.target]
+            newly = [g for g in fresh if await db.candy_goal_award(guild_id, user_id, g.id, g.reward)]
+            if not newly:
+                break
+            won.extend(newly)
+        return won
 
     # ------------------------------------------------------------------
     # /candy  (group; bare `/candy`/`!candy` = balance)
@@ -226,16 +318,46 @@ class CandyCog(commands.Cog):
             embed.set_footer(text=f"Your rank: #{mine[0]} of {mine[1]}")
         await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
 
+    @candy.command(name="goals", description="Your path through the candy economy, one bonus at a time.")
+    async def goals(self, ctx: commands.Context):
+        if not await self._gate(ctx):
+            return
+        db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
+        won = await self._award_goals(g, u)  # settle anything already reached (e.g. before goals existed)
+        row = await db.candy_get(g, u)
+        done = await db.candy_goals_done(g, u)
+        lines, earned, next_shown = [], 0, False
+        for goal in GOALS:
+            if goal.id in done:
+                earned += goal.reward
+                lines.append(f"✅ ~~{goal.name}~~ — +{goal.reward:,}")
+                continue
+            progress = f"{min(goal.stat(row), goal.target):,}/{goal.target:,}"
+            marker = "⬜" if next_shown else "▶️"  # the arrow marks the one to go for next
+            next_shown = True
+            lines.append(f"{marker} **{goal.name}** — {goal.hint} · {progress} · **+{goal.reward:,}** 🍬")
+        embed = discord.Embed(title="🏆 Candy Goals", description="\n".join(lines), colour=_BLUE)
+        if won:
+            embed.add_field(
+                name="Just completed!",
+                value="\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won),
+                inline=False,
+            )
+        embed.set_footer(text=f"{len(done)}/{len(GOALS)} complete • {earned:,} candy earned from goals")
+        await ctx.send(embed=embed)
+
     @candy.command(name="help", description="How the candy economy works.")
     async def help_cmd(self, ctx: commands.Context):
         if not await self._gate(ctx):
             return
         embed = discord.Embed(title="🍬 Candy event", colour=_BLUE)
         embed.description = (
+            "`goals` — a step-by-step path through everything, with a bonus for each step\n"
             "`leaderboard` — the richest members in the server\n\n"
             "**Earn**\n"
             f"`work` — mine gems every {WORK_COOLDOWN_S // 60} min ({WORK_RANGE[0]}-{WORK_RANGE[1]} x multiplier)\n"
-            f"`daily` — claim every {DAILY_COOLDOWN_S // 3600}h ({DAILY_RANGE[0]}-{DAILY_RANGE[1]} x multiplier)\n"
+            f"`daily` — claim every {DAILY_COOLDOWN_S // 3600}h ({DAILY_RANGE[0]}-{DAILY_RANGE[1]} x multiplier), "
+            f"+{STREAK_BONUS_PCT}% per day of streak (max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
             f"`buy_worker` — {WORKER_COST} candy each (max {MAX_WORKERS}); each earns your multiplier in candy per hour\n"
             f"`upgrade` — +1 multiplier (max {MAX_MULTIPLIER}), costs {UPGRADE_BASE_COST} + {UPGRADE_STEP_COST} x current multiplier\n"
             "Watch for hourly gift drops and press the button first!\n\n"
@@ -283,14 +405,20 @@ class CandyCog(commands.Cog):
         db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
         row = await db.candy_get(g, u)
         now = now_ts()
-        if not await db.candy_claim_cooldown(g, u, "last_daily_ts", now, DAILY_COOLDOWN_S):
+        streak = await db.candy_claim_daily(g, u, now, cooldown=DAILY_COOLDOWN_S, streak_window=STREAK_WINDOW_S)
+        if streak is None:
             row = await db.candy_get(g, u)
             wait = row["last_daily_ts"] + DAILY_COOLDOWN_S - now
             await self._reply(ctx, f"You can claim your daily reward in {_fmt_wait(wait)}!", _RED)
             return
-        earned = random.randint(*DAILY_RANGE) * int(row["multiplier"])
+        bonus = min(streak - 1, STREAK_MAX_STEPS) * STREAK_BONUS_PCT
+        earned = random.randint(*DAILY_RANGE) * int(row["multiplier"]) * (100 + bonus) // 100
         await db.candy_update(g, u, candy=earned)
-        await self._reply(ctx, f"You've earned {earned:,} candy!", _GREEN)
+        if streak > 1:
+            title = f"You've earned {earned:,} candy! 🔥 {streak}-day streak (+{bonus}%)"
+        else:
+            title = f"You've earned {earned:,} candy! Come back tomorrow to start a streak."
+        await self._reply(ctx, title, _GREEN)
 
     @candy.command(name="buy_worker", description="Buy workers (100 candy each) that earn candy every hour.")
     async def buy_worker(self, ctx: commands.Context, number: commands.Range[int, 1, MAX_WORKERS]):
@@ -396,6 +524,7 @@ class CandyCog(commands.Cog):
 
         if random.random() < chance and await db.candy_transfer(g, member.id, u, amount):
             await db.candy_update(g, member.id, stolen_from=1)
+            await db.candy_update(g, u, steals_won=1)
             await self._reply(ctx, f"🍬 You stole {amount:,} candy from {member.display_name}! 🍬", _GREEN)
             return
 
@@ -466,6 +595,8 @@ class CandyCog(commands.Cog):
             bits.append("SOLD OUT" if item["stock"] <= 0 else f"{item['stock']} left")
         if item["role_id"]:
             bits.append(f"grants <@&{item['role_id']}>")
+        if item["available_until"]:
+            bits.append(f"⏳ ends <t:{item['available_until']}:R>")
         text = f"**#{item['id']} · {item['name']}** — " + " · ".join(bits)
         if item["description"]:
             text += f"\n{item['description']}"
@@ -477,7 +608,7 @@ class CandyCog(commands.Cog):
             return
         items = await self.bot.db.candy_shop_list(ctx.guild.id)
         if not items:
-            tip = " Add items with `/candy shop_add`." if self._is_admin(ctx) else ""
+            tip = " Stock it with `/candy shop_seed` or `/candy shop_add`." if self._is_admin(ctx) else ""
             await ctx.send("The shop is empty right now. Check back soon!" + tip, ephemeral=True)
             return
         row = await self.bot.db.candy_get(ctx.guild.id, ctx.author.id)
@@ -513,6 +644,7 @@ class CandyCog(commands.Cog):
         if status != "ok":
             msg = {
                 "missing": "That item was just removed from the shop.",
+                "expired": f"{found['name']} is no longer on sale. The season has ended!",
                 "sold_out": f"{found['name']} is sold out!",
                 "owned": f"You already own {found['name']}!",
                 "funds": f"Insufficient funds. {found['name']} costs {found['price']:,} candy.",
@@ -581,6 +713,7 @@ class CandyCog(commands.Cog):
         price="Cost in candy",
         role="Optional: buying grants this role. Leave empty for a perk you hand out yourself.",
         stock="Optional: how many can be sold in total (default: unlimited)",
+        until="Optional: last day it's on sale, YYYY-MM-DD (UTC). After that it can't be bought (owners keep it).",
         description="Optional: what the item is",
     )
     async def shop_add(
@@ -590,6 +723,7 @@ class CandyCog(commands.Cog):
         price: commands.Range[int, 1, MAX_AMOUNT],
         role: Optional[discord.Role] = None,
         stock: commands.Range[int, 1, 100_000] = None,
+        until: Optional[str] = None,
         *,
         description: str = "",
     ):
@@ -607,9 +741,16 @@ class CandyCog(commands.Cog):
             if problem:
                 await ctx.send(problem, ephemeral=True)
                 return
+        available_until = None
+        if until:
+            try:
+                available_until = _parse_last_day(until)
+            except ValueError as exc:
+                await ctx.send(f"`until` must be a future date like 2026-12-31 ({exc}).", ephemeral=True)
+                return
         result = await self.bot.db.candy_shop_add(
             ctx.guild.id, name=name, description=description, price=price,
-            role_id=role.id if role else None, stock=stock,
+            role_id=role.id if role else None, stock=stock, available_until=available_until,
         )
         if result == "full":
             await ctx.send(f"The shop is full ({CANDY_SHOP_MAX_ITEMS} items). Remove one first.", ephemeral=True)
@@ -617,6 +758,8 @@ class CandyCog(commands.Cog):
             await ctx.send(f"There's already an item called \"{name}\".", ephemeral=True)
         else:
             kind = f"grants {role.mention}" if role else "a perk (you hand it out)"
+            if available_until:
+                kind += f", on sale until <t:{available_until}:f>"
             await ctx.send(
                 f"Added **{name}** (#{result}) for {price:,} candy — {kind}.", allowed_mentions=_SAFE_MENTIONS
             )
@@ -635,6 +778,86 @@ class CandyCog(commands.Cog):
         if risky:
             return f"For safety I won't sell a role with moderation permissions ({', '.join(risky)})."
         return None
+
+    @candy.command(name="shop_seed", description="(Server managers) Add starter perks and Christmas colour roles.")
+    @app_commands.describe(until="Last day the Christmas colours are on sale, YYYY-MM-DD UTC (default: Dec 31 if it's December)")
+    async def shop_seed(self, ctx: commands.Context, until: Optional[str] = None):
+        if not await self._admin_only(ctx):
+            return
+        db, guild = self.bot.db, ctx.guild
+        season_end = None
+        if until:
+            try:
+                season_end = _parse_last_day(until)
+            except ValueError as exc:
+                await ctx.send(f"`until` must be a future date like 2026-12-31 ({exc}).", ephemeral=True)
+                return
+        elif datetime.datetime.now(datetime.timezone.utc).month == 12:
+            season_end = _parse_last_day(f"{datetime.datetime.now(datetime.timezone.utc).year}-12-31")
+
+        added, skipped = [], []
+
+        # Permanent perks (hand-delivered by you; see CANDY_SHOP_LOG_CHANNEL_ID).
+        for name, price, stock, description in STARTER_ITEMS:
+            result = await db.candy_shop_add(
+                guild.id, name=name, description=description, price=price, role_id=None, stock=stock
+            )
+            (added if isinstance(result, int) else skipped).append(name if isinstance(result, int) else f"{name} ({result})")
+
+        # Seasonal colour roles: real roles the bot creates, on sale only until the season ends.
+        if season_end is None:
+            skipped.append("Christmas colours (it isn't December: re-run with `until:` set to the last day of the sale)")
+        else:
+            on_sale = {i["name"].lower() for i in await db.candy_shop_list(guild.id)}
+            for name, colour, price, stock in CHRISTMAS_COLOURS:
+                if name.lower() in on_sale:
+                    skipped.append(f"{name} (already on sale)")
+                    continue
+                role = discord.utils.get(guild.roles, name=name)
+                created = False
+                if role is not None:
+                    problem = self._role_problem(guild, role)
+                    if problem:
+                        skipped.append(f"{name} (a role with that name exists but can't be sold)")
+                        continue
+                else:
+                    if not guild.me.guild_permissions.manage_roles:
+                        skipped.append(f"{name} (I need Manage Roles to create it)")
+                        continue
+                    try:
+                        role = await guild.create_role(
+                            name=name, colour=discord.Colour(colour), permissions=discord.Permissions.none(),
+                            reason="Candy shop: Christmas colour",
+                        )
+                        created = True
+                    except (discord.Forbidden, discord.HTTPException):
+                        skipped.append(f"{name} (couldn't create the role)")
+                        continue
+                result = await db.candy_shop_add(
+                    guild.id, name=name, description="A festive name colour. Limited-time Christmas offer!",
+                    price=price, role_id=role.id, stock=stock, available_until=season_end,
+                )
+                if isinstance(result, int):
+                    added.append(name)
+                else:
+                    skipped.append(f"{name} ({result})")
+                    if created:  # don't leave an orphan role behind
+                        try:
+                            await role.delete(reason="Candy shop: could not add item")
+                        except discord.HTTPException:
+                            pass
+
+        lines = [f"Added {len(added)} item(s): " + (", ".join(added) or "none") + "."]
+        if skipped:
+            lines.append("Skipped: " + ", ".join(skipped) + ".")
+        if season_end:
+            lines.append(f"Christmas colours are on sale until <t:{season_end}:f>. Holders keep their colour afterwards.")
+        lines.append(
+            "Tip: new roles start at the bottom of your role list. Drag the colour roles above any other coloured "
+            "roles you want them to override, otherwise the colour won't show. "
+            "Perks are handed out by you (set `CANDY_SHOP_LOG_CHANNEL_ID` to get notified)."
+        )
+        await ctx.send("\n".join(lines))
 
     @candy.command(name="shop_remove", description="(Server managers) Remove an item from the shop.")
     @app_commands.describe(item="The item's name (or # number)")

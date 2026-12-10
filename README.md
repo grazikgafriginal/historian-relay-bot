@@ -251,9 +251,10 @@ balance; `/candy help` explains it in Discord):
 | Command | What it does |
 | --- | --- |
 | `balance [member]` | Balance card: candy, multiplier, workers, gifts claimed, times robbed, shield. New accounts start with 1000 candy. |
+| `goals` | A ten-step path through the economy (First Shift → Daily Grind → Hired Help → Nest Egg → Sticky Fingers → Climbing the Ladder → Dedicated → Small Business → Candy Baron → Maxed Out). Each pays a one-time bonus (50 up to 8,000) and the ▶️ marks the next one to go for. They complete automatically as you play, and anyone who had already reached one before goals existed is paid the next time they use a candy command. |
 | `leaderboard` | Top 10 richest members (with multiplier/workers). If you're outside the top 10, the footer shows your rank. Mentions render as names without pinging. |
 | `work` | Every 5 min: 50–100 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
-| `daily` | Every 20h: 500–1500 × multiplier candy. |
+| `daily` | Every 20h: 500–1500 × multiplier candy. Claim again within 48h to build a **streak**: +10% per consecutive day, up to +100%. Miss the window and it resets (your best is kept). |
 | `buy_worker <n>` | 100 candy each, max 100. Each worker earns your multiplier in candy every hour. |
 | `upgrade` | +1 multiplier (max 10) for 1000 + 2000 × current multiplier. |
 | `steal <member> <amount>` | Success chance is a logistic curve centred on 1/5 of the victim's balance (a fifth = coin flip, much more ≈ hopeless), minus 1% per earlier attempt. Fail and you pay a 300 candy fine to the victim. |
@@ -263,11 +264,22 @@ balance; `/candy help` explains it in Discord):
 | `coinflip <amount>` | 50/50 double or nothing. |
 | `ticket <n>` / `pot` | Lottery tickets at 25 candy each; the pot is the sum of all tickets. |
 | `shop` · `buy <item>` · `inventory [member]` | Spend candy. `buy` autocompletes item names (or use the `#number` from `shop`). Role items grant the role instantly and can be bought once; perks are repeatable and recorded in your inventory. |
-| `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
+| `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
 
 ### The shop
-The shop starts empty; managers stock it from Discord, no redeploy needed:
+The shop starts empty; managers stock it from Discord, no redeploy needed. **`/candy shop_seed`** adds:
+
+- five permanent **perks** you hand out by hand: Bragging Rights 200, Trivia Request 500, Server Shout-Out 750,
+  Topic of the Day 1500, Golden Candy Trophy 5000 (only 3 exist);
+- five **Christmas colour roles** that the bot *creates for you* with the right colours: Candy Cane Red,
+  Evergreen, Frosty Blue, Gingerbread (1500–2000) and Gold Tinsel (4000, only 10). They go on sale only until
+  the end of the season (December 31 by default if you run it in December; otherwise pass `until:YYYY-MM-DD`).
+  Once the date passes they vanish from the shop automatically, but people who bought one **keep** their colour.
+
+It's safe to run twice (duplicates are skipped) and every item can be removed. One manual step: new roles are
+created at the *bottom* of your role list, so drag the colour roles above any other coloured roles you want
+them to override, otherwise the colour won't show.
 
 - `/candy shop_add name:<text> price:<n> [role:<@role>] [stock:<n>] [description:<text>]`
   - **With a `role`**, buying grants that role automatically (one per person). The bot needs **Manage Roles**,
@@ -277,6 +289,10 @@ The shop starts empty; managers stock it from Discord, no redeploy needed:
   - **Without a `role`**, it's a *perk* (a shout-out, a custom emoji, anything you decide). Buyers get it in their
     inventory and, if `CANDY_SHOP_LOG_CHANNEL_ID` is set, a "someone needs to hand this out" notice is posted for mods.
   - `stock` limits total sales; the last unit can never be double-sold. The shop holds up to 25 items.
+  - `until:YYYY-MM-DD` makes any item seasonal: it can't be bought after that day (UTC) and is retired
+    automatically, so seasonal items never use up slots or block next year's item with the same name.
+    With the slash command it's its own field. With `!candy shop_add`, `until` comes right after `stock`
+    (`!candy shop_add "Snow Globe" 400 @role 20 2026-12-31`), and a description needs the slash form.
 - `/candy shop_remove <item>` retires an item; people who already own it keep it.
 
 Plus a **gift drop** posted hourly to a random drop channel: the first person to press the button
@@ -290,6 +306,9 @@ Config (env or `CONFIG_JSON`; the channel lists are comma-separated ids):
 - `CANDY_DROP_CHANNEL_IDS` (optional) — channels the gift drops appear in. Empty = no drops.
 - `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops.
 - `CANDY_SHOP_LOG_CHANNEL_ID` (optional) — channel that gets a message for every shop purchase.
+
+Deploying this adds a few columns to the existing candy tables automatically (existing balances, workers and shop
+items are untouched).
 
 Worker pay and gift drops skip the run that would fire at startup, so redeploying never hands out
 free candy. Balances are per server and every spend is a single atomic database update, so

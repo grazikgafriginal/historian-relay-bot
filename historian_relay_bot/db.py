@@ -117,8 +117,27 @@ class Database:
         # Post-migration guardrails (idempotent).
         await self._ensure_guessyear_constraints()
         await self._ensure_source_submissions_constraints()
+        await self._ensure_candy_columns()
 
 
+
+    async def _ensure_candy_columns(self) -> None:
+        """Add candy columns introduced after the tables first shipped (CREATE IF NOT EXISTS won't). Idempotent."""
+        wanted = {
+            "candy_users": {
+                "steals_won": "INTEGER NOT NULL DEFAULT 0",
+                "daily_streak": "INTEGER NOT NULL DEFAULT 0",
+                "best_streak": "INTEGER NOT NULL DEFAULT 0",
+            },
+            "candy_shop_items": {"available_until": "INTEGER"},
+        }
+        for table, cols in wanted.items():
+            async with self._conn.execute(f"PRAGMA table_info({table})") as cur:
+                have = {r[1] for r in await cur.fetchall()}
+            for col, decl in cols.items():
+                if col not in have:
+                    await self._conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {decl}")
+        await self._conn.commit()
 
     @staticmethod
     def _sanitize_schema_sql(sql: str) -> str:
@@ -2028,6 +2047,7 @@ class Database:
         gambling_count: int = 0,
         stolen_from: int = 0,
         stealing_attempts: int = 0,
+        steals_won: int = 0,
         require_candy: int = 0,
     ) -> bool:
         """Add the given deltas to an account. False (and no change) if the balance is below require_candy."""
@@ -2038,10 +2058,10 @@ class Database:
                 UPDATE candy_users
                 SET candy = candy + ?, gifts_claimed = gifts_claimed + ?, work_count = work_count + ?,
                     gambling_count = gambling_count + ?, stolen_from = stolen_from + ?,
-                    stealing_attempts = stealing_attempts + ?
+                    stealing_attempts = stealing_attempts + ?, steals_won = steals_won + ?
                 WHERE guild_id=? AND user_id=? AND candy >= ?
                 """,
-                (candy, gifts, work_count, gambling_count, stolen_from, stealing_attempts,
+                (candy, gifts, work_count, gambling_count, stolen_from, stealing_attempts, steals_won,
                  str(guild_id), str(user_id), int(require_candy)),
             )
             await self._conn.commit()
@@ -2078,6 +2098,55 @@ class Database:
             )
             await self._conn.commit()
             return cur.rowcount > 0
+
+    async def candy_claim_daily(self, guild_id: int, user_id: int, now: int, *, cooldown: int, streak_window: int) -> Optional[int]:
+        """Claim the daily reward. Returns the new streak length, or None if still on cooldown.
+
+        Claiming again within `streak_window` seconds of the last claim extends the streak; waiting longer resets it to 1.
+        """
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT last_daily_ts, daily_streak FROM candy_users WHERE guild_id=? AND user_id=?",
+                (str(guild_id), str(user_id)),
+            ) as cur:
+                row = await cur.fetchone()
+            last = row["last_daily_ts"]
+            if last is not None and now - last < cooldown:
+                return None
+            streak = row["daily_streak"] + 1 if last is not None and now - last < streak_window else 1
+            await self._conn.execute(
+                "UPDATE candy_users SET last_daily_ts=?, daily_streak=?, best_streak=MAX(best_streak, ?) "
+                "WHERE guild_id=? AND user_id=?",
+                (now, streak, streak, str(guild_id), str(user_id)),
+            )
+            await self._conn.commit()
+            return streak
+
+    # ---- goals ----
+
+    async def candy_goals_done(self, guild_id: int, user_id: int) -> set[str]:
+        rows = await self.fetchall(
+            "SELECT goal_id FROM candy_goals WHERE guild_id=? AND user_id=?", (str(guild_id), str(user_id))
+        )
+        return {r["goal_id"] for r in rows}
+
+    async def candy_goal_award(self, guild_id: int, user_id: int, goal_id: str, reward: int) -> bool:
+        """Mark a goal complete and pay its reward. True only for the call that completed it (never pays twice)."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "INSERT OR IGNORE INTO candy_goals(guild_id, user_id, goal_id, achieved_at) VALUES (?, ?, ?, ?)",
+                (str(guild_id), str(user_id), goal_id, now_ts()),
+            )
+            if cur.rowcount == 0:
+                return False
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?",
+                (reward, str(guild_id), str(user_id)),
+            )
+            await self._conn.commit()
+            return True
 
     async def candy_upgrade(self, guild_id: int, user_id: int, *, base_cost: int, step_cost: int, max_multiplier: int) -> bool:
         """+1 multiplier for base_cost + step_cost * current multiplier."""
@@ -2155,10 +2224,27 @@ class Database:
     # ---- shop ----
 
     async def candy_shop_add(
-        self, guild_id: int, *, name: str, description: str, price: int, role_id: Optional[int], stock: Optional[int]
+        self,
+        guild_id: int,
+        *,
+        name: str,
+        description: str,
+        price: int,
+        role_id: Optional[int],
+        stock: Optional[int],
+        available_until: Optional[int] = None,
     ) -> str | int:
-        """Returns the new item id, or "full" / "duplicate"."""
+        """Returns the new item id, or "full" / "duplicate".
+
+        Items whose sale window has ended are retired first, so seasonal items never clog the
+        25-item cap or block next year's item with the same name.
+        """
         async with self._lock:
+            await self._conn.execute(
+                "UPDATE candy_shop_items SET active=0 WHERE guild_id=? AND active=1 "
+                "AND available_until IS NOT NULL AND available_until <= ?",
+                (str(guild_id), now_ts()),
+            )
             async with self._conn.execute(
                 "SELECT COUNT(*) FROM candy_shop_items WHERE guild_id=? AND active=1", (str(guild_id),)
             ) as cur:
@@ -2167,10 +2253,11 @@ class Database:
             try:
                 cur = await self._conn.execute(
                     """
-                    INSERT INTO candy_shop_items(guild_id, name, description, price, role_id, stock, created_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    INSERT INTO candy_shop_items(guild_id, name, description, price, role_id, stock, available_until, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
-                    (str(guild_id), name, description, price, str(role_id) if role_id else None, stock, now_ts()),
+                    (str(guild_id), name, description, price, str(role_id) if role_id else None, stock,
+                     available_until, now_ts()),
                 )
             except aiosqlite.IntegrityError:
                 await self._conn.rollback()
@@ -2180,7 +2267,9 @@ class Database:
 
     async def candy_shop_list(self, guild_id: int) -> list[aiosqlite.Row]:
         return await self.fetchall(
-            "SELECT * FROM candy_shop_items WHERE guild_id=? AND active=1 ORDER BY price ASC, id ASC", (str(guild_id),)
+            "SELECT * FROM candy_shop_items WHERE guild_id=? AND active=1 "
+            "AND (available_until IS NULL OR available_until > ?) ORDER BY price ASC, id ASC",
+            (str(guild_id), now_ts()),
         )
 
     async def candy_shop_find(self, guild_id: int, query: str) -> Optional[aiosqlite.Row]:
@@ -2207,7 +2296,7 @@ class Database:
     async def candy_shop_buy(self, guild_id: int, user_id: int, item_id: int) -> tuple[str, Optional[aiosqlite.Row]]:
         """Buy one of an item. One transaction: charge, take stock, add to inventory.
 
-        Returns ("ok" | "missing" | "sold_out" | "owned" | "funds", item row).
+        Returns ("ok" | "missing" | "expired" | "sold_out" | "owned" | "funds", item row).
         Role items can only be bought once per person.
         """
         await self.candy_ensure(guild_id, user_id)
@@ -2219,6 +2308,8 @@ class Database:
                 item = await cur.fetchone()
             if item is None:
                 return "missing", None
+            if item["available_until"] is not None and item["available_until"] <= now_ts():
+                return "expired", item
             if item["stock"] is not None and item["stock"] <= 0:
                 return "sold_out", item
             if item["role_id"]:

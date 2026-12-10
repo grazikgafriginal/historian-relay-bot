@@ -246,3 +246,165 @@ def test_removed_items_vanish_from_shop_but_stay_in_inventories():
         assert isinstance(await _add(db), int)  # the name is free to reuse
 
     run_with_db(body)
+
+
+def test_starter_items_are_valid_and_seedable():
+    from historian_relay_bot.cogs.candy import STARTER_ITEMS
+    from historian_relay_bot.db import CANDY_SHOP_MAX_ITEMS
+
+    names = [n.lower() for n, *_ in STARTER_ITEMS]
+    assert len(names) == len(set(names)) and len(names) <= CANDY_SHOP_MAX_ITEMS
+    for name, price, stock, description in STARTER_ITEMS:
+        assert 1 <= len(name) <= 40 and len(description) <= 150 and price >= 1 and (stock is None or stock >= 1)
+
+    async def body(db):
+        for name, price, stock, description in STARTER_ITEMS:
+            assert isinstance(await db.candy_shop_add(G, name=name, description=description, price=price, role_id=None, stock=stock), int)
+        # seeding twice never duplicates
+        for name, price, stock, description in STARTER_ITEMS:
+            assert await db.candy_shop_add(G, name=name, description=description, price=price, role_id=None, stock=stock) == "duplicate"
+        assert len(await db.candy_shop_list(G)) == len(STARTER_ITEMS)
+
+    run_with_db(body)
+
+
+# ---------------- streaks, goals, seasonal items, migration ----------------
+
+H = 3600
+
+
+def test_daily_streak_builds_resets_and_respects_cooldown():
+    async def body(db):
+        claim = lambda now: db.candy_claim_daily(G, 1, now, cooldown=20 * H, streak_window=48 * H)
+        t = 1_000_000
+        assert await claim(t) == 1
+        assert await claim(t + 19 * H) is None  # still on cooldown
+        assert await claim(t + 24 * H) == 2  # next day: streak continues
+        assert await claim(t + 24 * H + 47 * H) == 3  # late but inside the 48h window
+        assert await claim(t + 24 * H + 47 * H + 49 * H) == 1  # missed the window: back to 1
+        row = await db.candy_get(G, 1)
+        assert row["daily_streak"] == 1 and row["best_streak"] == 3  # best is kept
+
+    run_with_db(body)
+
+
+def test_concurrent_daily_claims_only_succeed_once():
+    async def body(db):
+        results = await asyncio.gather(
+            *[db.candy_claim_daily(G, 1, 5_000, cooldown=20 * H, streak_window=48 * H) for _ in range(8)]
+        )
+        assert results.count(1) == 1 and results.count(None) == 7
+
+    run_with_db(body)
+
+
+def test_goal_reward_is_paid_exactly_once_even_concurrently():
+    async def body(db):
+        results = await asyncio.gather(*[db.candy_goal_award(G, 1, "first_shift", 50) for _ in range(6)])
+        assert results.count(True) == 1
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 50
+        assert await db.candy_goals_done(G, 1) == {"first_shift"}
+        assert await db.candy_goals_done(G, 2) == set()
+
+    run_with_db(body)
+
+
+def test_goal_definitions_are_a_sane_path():
+    from historian_relay_bot.cogs.candy import GOALS, MAX_MULTIPLIER
+
+    ids = [g.id for g in GOALS]
+    assert len(ids) == len(set(ids)) and 5 <= len(GOALS) <= 12
+    assert all(g.reward > 0 and g.target >= 1 for g in GOALS)
+    assert max(g.target for g in GOALS if g.id == "maxed_out") == MAX_MULTIPLIER
+    # rewards grow along the path (later steps are harder and pay more)
+    rewards = [g.reward for g in GOALS]
+    assert rewards[-1] == max(rewards)
+    row = {"work_count": 1, "best_streak": 0, "worker_count": 0, "candy": 0, "steals_won": 0, "multiplier": 1}
+    assert [g.id for g in GOALS if g.stat(row) >= g.target] == ["first_shift"]
+
+
+def test_seasonal_items_stop_selling_and_free_their_slot():
+    from historian_relay_bot.db import now_ts
+
+    async def body(db):
+        soon = now_ts() + 3600
+        item = await db.candy_shop_add(G, name="Evergreen", description="", price=10, role_id=555, stock=None, available_until=soon)
+        assert (await db.candy_shop_list(G))[0]["available_until"] == soon
+        assert (await db.candy_shop_buy(G, 1, item))[0] == "ok"
+        # the season ends
+        await db.execute("UPDATE candy_shop_items SET available_until=? WHERE id=?", (now_ts() - 1, item))
+        await db.commit()
+        assert await db.candy_shop_list(G) == []  # hidden
+        assert (await db.candy_shop_buy(G, 2, item))[0] == "expired"  # can't be bought
+        assert (await db.candy_inventory(G, 1))[0]["name"] == "Evergreen"  # buyers keep it
+        # next year's "Evergreen" can be added: the expired one is retired automatically
+        again = await db.candy_shop_add(G, name="Evergreen", description="", price=10, role_id=555, stock=None, available_until=now_ts() + 99)
+        assert isinstance(again, int) and again != item
+
+    run_with_db(body)
+
+
+def test_steals_won_counter():
+    async def body(db):
+        await db.candy_update(G, 1, steals_won=1)
+        await db.candy_update(G, 1, steals_won=1)
+        assert (await db.candy_get(G, 1))["steals_won"] == 2
+
+    run_with_db(body)
+
+
+def test_parse_last_day():
+    import datetime
+    import pytest
+    from historian_relay_bot.cogs.candy import _parse_last_day
+
+    future = (datetime.date.today() + datetime.timedelta(days=30)).isoformat()
+    ts = _parse_last_day(future)
+    d = datetime.datetime.fromtimestamp(ts, datetime.timezone.utc)
+    assert (d.hour, d.minute) == (0, 0) and d.date() == datetime.date.fromisoformat(future) + datetime.timedelta(days=1)
+    with pytest.raises(ValueError):
+        _parse_last_day("2001-01-01")  # past
+    with pytest.raises(ValueError):
+        _parse_last_day("christmas")
+
+
+def test_migration_upgrades_tables_from_the_earlier_deploy():
+    """Production already has candy tables without the new columns; init_schema must upgrade them in place."""
+    import sqlite3
+
+    async def runner():
+        with tempfile.TemporaryDirectory() as tmp:
+            path = str(Path(tmp) / "old.db")
+            old = sqlite3.connect(path)
+            old.executescript(
+                """
+                CREATE TABLE candy_users (guild_id TEXT NOT NULL, user_id TEXT NOT NULL, candy INTEGER NOT NULL DEFAULT 1000,
+                  multiplier INTEGER NOT NULL DEFAULT 1, worker_count INTEGER NOT NULL DEFAULT 0,
+                  stealing_attempts INTEGER NOT NULL DEFAULT 0, stolen_from INTEGER NOT NULL DEFAULT 0,
+                  gifts_claimed INTEGER NOT NULL DEFAULT 0, work_count INTEGER NOT NULL DEFAULT 0,
+                  gambling_count INTEGER NOT NULL DEFAULT 0, shield_until INTEGER NOT NULL DEFAULT 0,
+                  last_work_ts INTEGER, last_daily_ts INTEGER, PRIMARY KEY (guild_id, user_id));
+                CREATE TABLE candy_shop_items (id INTEGER PRIMARY KEY AUTOINCREMENT, guild_id TEXT NOT NULL, name TEXT NOT NULL,
+                  description TEXT NOT NULL DEFAULT '', price INTEGER NOT NULL, role_id TEXT, stock INTEGER,
+                  active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL);
+                INSERT INTO candy_users(guild_id, user_id, candy, multiplier, work_count) VALUES ('1', '42', 777, 4, 9);
+                INSERT INTO candy_shop_items(guild_id, name, price, created_at) VALUES ('1', 'Old Item', 5, 1);
+                """
+            )
+            old.commit(); old.close()
+
+            db = Database(path)
+            await db.connect()
+            await db.init_schema(SCHEMA)
+            await db.init_schema(SCHEMA)  # and re-running is harmless
+            try:
+                row = await db.candy_get(G, 42, create=False)
+                assert (row["candy"], row["multiplier"], row["work_count"]) == (777, 4, 9)  # data intact
+                assert (row["steals_won"], row["daily_streak"], row["best_streak"]) == (0, 0, 0)  # new columns, defaulted
+                items = await db.candy_shop_list(G)
+                assert items[0]["name"] == "Old Item" and items[0]["available_until"] is None  # still on sale
+                assert await db.candy_claim_daily(G, 42, 9_999, cooldown=1, streak_window=100) == 1  # new code works on old data
+            finally:
+                await db.close()
+
+    asyncio.run(runner())
