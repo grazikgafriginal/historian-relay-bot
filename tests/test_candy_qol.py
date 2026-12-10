@@ -75,7 +75,7 @@ def test_a_brand_new_players_first_card_welcomes_them_and_shows_what_is_ready_an
         cog, ctx, sent = build(db)
         await cog.work.callback(cog, ctx)
         embed = sent[0][0]
-        assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?", "💡 What to buy"]   # First Shift just done
+        assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?", "💡 What to buy (🔒 = keep saving)"]   # First Shift just done
         welcome = field(embed, "👋 Welcome to the candy event!")
         assert "1,000" in welcome and "/candy work" in welcome and "/candy goals" in welcome
         nxt = field(embed, "▶ What next?")
@@ -140,15 +140,17 @@ def test_the_new_card_layout_is_compact_and_puts_income_first():
         desc = sent[0][0].description
         lines = desc.split("\n")
         # 1 paid away, plus the goal bonuses this reply settles first: Hired Help (+100) and Climbing the Ladder (+500)
-        assert lines[0] == f"**P1**'s balance: **{START - 1 + 100 + 500:,}** candy 🍬"
-        assert lines[1] == f"📈 Earning **{4 * 2 * candy.WORKER_YIELD:,}** candy/hour from 4 worker(s) · multiplier **2x**"
-        assert lines[2].startswith("🔥 Daily streak: 0 day(s)")
-        assert "🍀 Lucky coinflip bonus" in desc and "🛡️ No active shield" in desc
-        assert "*🎁 3 gift(s) claimed · 🕵️ 2 steal attempt(s) · 😬 robbed 1 time(s)*" in desc   # the trivia is one quiet line
+        assert lines[0] == f"🍬 **{START - 1 + 100 + 500:,}** candy"
+        assert lines[1] == f"📈 **{4 * 2 * candy.WORKER_YIELD:,}**/hour · 4 worker(s) · **2x** multiplier"
+        assert lines[2].startswith("🔥 Streak **0** day(s)") and "🛡️ No shield" in lines[2]
+        assert lines[3].startswith("🍀 Lucky flip:") and len(lines) == 4          # four short lines, nothing else
+        embed = sent[0][0]
+        assert embed.author.name == "P1" and embed.thumbnail.url is None          # the avatar is in the author line
+        assert embed.footer.text == "🎁 3 gifts · 🕵️ 2 steal attempts · 😬 robbed 1×"   # the trivia is one quiet line
 
         cog2, ctx2, sent2 = build(db, uid=2)
         await cog2.pay.callback(cog2, ctx2, member(9), 1)
-        assert "📈 No workers yet · multiplier **1x**" in sent2[0][0].description
+        assert "📈 No workers yet · **1x** multiplier" in sent2[0][0].description
 
     scenario(body)
 
@@ -227,18 +229,18 @@ def test_buy_hint_gives_real_payback_numbers_and_marks_what_is_affordable():
     row = {"candy": 100, "worker_count": 0, "multiplier": 1}
     lines = candy.CandyCog._buy_hint(row).split("\n")
     # first worker: 100 candy, 3/hour => 100/3 = 33.3 hours
-    assert lines[0] == "✅ **Next worker:** 100 🍬 → +3/hour, pays for itself in ~33h"
+    assert lines[0] == "✅ **Next worker:** 100 🍬 → +3/hour (pays back in ~33h)"
     assert lines[1] == "🔒 **Upgrade to 2x:** 3,000 🍬 → +90 per `work`"     # no workers yet, so nothing per hour
     assert len(lines) == 2
 
     row = {"candy": 40, "worker_count": 4, "multiplier": 2}
     lines = candy.CandyCog._buy_hint(row).split("\n")
-    assert lines[0] == "🔒 **Next worker:** 200 🍬 → +6/hour, pays for itself in ~33h"   # 100 + 4*25 = 200; 3 x 2 per hour
+    assert lines[0] == "🔒 **Next worker:** 200 🍬 → +6/hour (pays back in ~33h)"   # 100 + 4*25 = 200; 3 x 2 per hour
     assert lines[1] == "🔒 **Upgrade to 3x:** 4,000 🍬 → +90 per `work`, +12/hour from your workers"
-    assert lines[2] == "*You have 40: keep working to afford the next worker.*"
+    assert len(lines) == 2                                                       # no extra "keep working" line any more
 
     rich = candy.CandyCog._buy_hint({"candy": 10**6, "worker_count": 10, "multiplier": 1})
-    assert "✅ **Upgrade to 2x:**" in rich and "keep working" not in rich
+    assert "✅ **Upgrade to 2x:**" in rich
 
 
 def test_buy_hint_switches_to_days_for_slow_payback_and_disappears_when_everything_is_maxed():
@@ -256,7 +258,7 @@ def test_the_hint_is_shown_on_your_own_card_only():
         await db.candy_get(G, 1)
         await db.candy_get(G, 2)
         await cog.candy.callback(cog, ctx, None)
-        assert "💡 What to buy" in names(sent[0][0]) and "Next worker" in field(sent[0][0], "💡 What to buy")
+        assert "💡 What to buy (🔒 = keep saving)" in names(sent[0][0]) and "Next worker" in field(sent[0][0], "💡 What to buy (🔒 = keep saving)")
         await cog.candy.callback(cog, ctx, member(2))
         assert names(sent[1][0]) == []
 

@@ -551,7 +551,7 @@ def test_losing_a_coinflip_still_settles_goals(monkeypatch):
         await cog.coinflip.callback(cog, ctx, 10)
 
         assert "lost" in sent[0].title
-        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!", "▶ What next?", "💡 What to buy"]
+        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!", "▶ What next?", "💡 What to buy (🔒 = keep saving)"]
         assert "feeling_lucky" in await db.candy_goals_done(G, 1)
         assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 10 + 250  # lost 10, +250 bonus
 
@@ -735,7 +735,7 @@ def test_a_winning_flip_shows_the_lucky_bonus(monkeypatch):
         assert "You won 120 candy" in sent[-1].title and "20 lucky bonus" in sent[-1].title
         # the balance card tells the player how much of today's pool is left
         card = sent[-1].description
-        assert f"{candy.LUCKY_POOL_PER_MULT - 100:,} candy of bets left today" in card
+        assert f"**{candy.LUCKY_POOL_PER_MULT - 100:,}** left today" in card
 
         monkeypatch.setattr(candy, "flip_coin", lambda: (True, True))
         await cog.coinflip.callback(cog, ctx, 100)
@@ -743,7 +743,7 @@ def test_a_winning_flip_shows_the_lucky_bonus(monkeypatch):
 
         await db.execute("UPDATE candy_users SET flip_bonus_used=?", (candy.LUCKY_POOL_PER_MULT,)); await db.commit()
         await cog.coinflip.callback(cog, ctx, 100)
-        assert "lucky bonus" not in sent[-1].title and "used up for today" in sent[-1].description
+        assert "lucky bonus" not in sent[-1].title and "Lucky flip used up" in sent[-1].description
 
     run_with_db(body)
 

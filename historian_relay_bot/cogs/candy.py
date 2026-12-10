@@ -58,11 +58,11 @@ LEADERBOARD_SIZE = 10
 SHOP_BOARD_SIZE = 3  # players shown in the shop's blackjack panel
 
 WELCOME_TEXT = (
-    "You start with **1,000** candy. The quickest way to get going:\n"
-    "1️⃣ `/candy work` every 5 minutes, and `/candy daily` once a day (a streak adds a bonus)\n"
-    "2️⃣ `/candy goals` is a step-by-step path, with a bonus for each step\n"
-    "3️⃣ Spend on `/candy buy_worker` (passive income) and `/candy upgrade` (earn more per action)\n"
-    "Every card like this one ends with **What next?**, so you always know what's ready. `/candy help` lists everything."
+    "You start with **1,000** candy. Three steps:\n"
+    "1️⃣ `/candy work` every 5 min, `/candy daily` once a day\n"
+    "2️⃣ `/candy goals`: a bonus for every step\n"
+    "3️⃣ Spend on `/candy buy_worker` and `/candy upgrade`\n"
+    "Each card ends with **What next?** · `/candy help` lists everything."
 )
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 # Render <@id> mentions as names without pinging anyone.
@@ -292,28 +292,29 @@ class CandyCog(commands.Cog):
         lucky_left = self._lucky_left(row, now)
         reset = f"<t:{(_utc_day(now) + 1) * 86400}:R>"
         lucky = (
-            f"🍀 Lucky coinflip bonus: {lucky_left:,} candy of bets left today (resets {reset})"
+            f"🍀 Lucky flip: **{lucky_left:,}** left today · resets {reset}"
             if lucky_left
-            else f"🍀 Lucky coinflip bonus used up for today (resets {reset})"
+            else f"🍀 Lucky flip used up · resets {reset}"
         )
         workers, mult = int(row["worker_count"]), int(row["multiplier"])
         income = (
-            f"📈 Earning **{workers * mult * WORKER_YIELD:,}** candy/hour from {workers} worker(s) · multiplier **{mult}x**"
+            f"📈 **{workers * mult * WORKER_YIELD:,}**/hour · {workers} worker(s) · **{mult}x** multiplier"
             if workers
-            else f"📈 No workers yet · multiplier **{mult}x**"
+            else f"📈 No workers yet · **{mult}x** multiplier"
         )
-        shield = f"🛡️ Shielded until <t:{row['shield_until']}:R>" if row["shield_until"] > now else "🛡️ No active shield"
+        shield = f"🛡️ Shield ends <t:{row['shield_until']}:R>" if row["shield_until"] > now else "🛡️ No shield"
+        # Short lines, no thumbnail (the avatar sits in the author line): nothing wraps around a picture any more.
         description = (
-            f"**{member.display_name}**'s balance: **{row['candy']:,}** candy 🍬\n"
+            f"🍬 **{row['candy']:,}** candy\n"
             f"{income}\n"
-            f"🔥 Daily streak: {streak} day(s) (best {row['best_streak']})\n"
-            f"{lucky}\n"
-            f"{shield}\n\n"
-            f"*🎁 {row['gifts_claimed']} gift(s) claimed · 🕵️ {row['stealing_attempts']} steal attempt(s) · "
-            f"😬 robbed {row['stolen_from']} time(s)*"
+            f"🔥 Streak **{streak}** day(s) (best {row['best_streak']}) · {shield}\n"
+            f"{lucky}"
         )
         embed = discord.Embed(title=title, description=description, colour=colour)
-        embed.set_thumbnail(url=member.display_avatar.url)
+        embed.set_author(name=member.display_name, icon_url=member.display_avatar.url)
+        embed.set_footer(
+            text=f"🎁 {row['gifts_claimed']} gifts · 🕵️ {row['stealing_attempts']} steal attempts · 😬 robbed {row['stolen_from']}×"
+        )
         return embed
 
     @staticmethod
@@ -348,15 +349,13 @@ class CandyCog(commands.Cog):
             hours = worker_cost / per_hour
             payback = f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.1f} days"
             mark = "✅" if have >= worker_cost else "🔒"
-            lines.append(f"{mark} **Next worker:** {worker_cost:,} 🍬 → +{per_hour:,}/hour, pays for itself in ~{payback}")
+            lines.append(f"{mark} **Next worker:** {worker_cost:,} 🍬 → +{per_hour:,}/hour (pays back in ~{payback})")
         if mult < MAX_MULTIPLIER:
             cost = UPGRADE_BASE_COST + UPGRADE_STEP_COST * mult
             gain = f"+{(WORK_RANGE[0] + WORK_RANGE[1]) // 2:,} per `work`"
             if workers:
                 gain += f", +{workers * WORKER_YIELD:,}/hour from your workers"
             lines.append(f"{'✅' if have >= cost else '🔒'} **Upgrade to {mult + 1}x:** {cost:,} 🍬 → {gain}")
-        if worker_cost is not None and have < worker_cost:
-            lines.append(f"*You have {have:,}: keep working to afford the next worker.*")
         return "\n".join(lines)
 
     async def _card(
@@ -382,7 +381,7 @@ class CandyCog(commands.Cog):
         embed.add_field(name="▶ What next?", value=self._next_step(row, done, now_ts()), inline=False)
         hint = self._buy_hint(row)
         if hint:
-            embed.add_field(name="💡 What to buy", value=hint, inline=False)
+            embed.add_field(name="💡 What to buy (🔒 = keep saving)", value=hint, inline=False)
         return embed
 
     async def _reply(
