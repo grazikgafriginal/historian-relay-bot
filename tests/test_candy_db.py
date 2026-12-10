@@ -492,6 +492,15 @@ def test_work_payout_range():
     lo, hi = WORK_RANGE
     assert 0 < lo < hi
     assert (lo + hi) / 2 == 90  # ~20% above the old 50-100 (avg 75)
-    # work stays a supplement to /daily rather than overshadowing it: a few shifts ~ one daily, not several
+    # work stays a supplement to /daily rather than overshadowing it: a daily is worth roughly a dozen shifts
     daily_avg = sum(DAILY_RANGE) / 2
     assert 8 <= daily_avg / ((lo + hi) / 2) <= 14 and WORK_COOLDOWN_S == 300
+
+
+def test_daily_payout_range():
+    from historian_relay_bot.cogs.candy import DAILY_RANGE, STREAK_BONUS_PCT, STREAK_MAX_STEPS
+
+    lo, hi = DAILY_RANGE
+    assert 0 < lo < hi and (lo + hi) / 2 == 1200  # ~20% above the old 500-1500 (avg 1000)
+    assert STREAK_BONUS_PCT * STREAK_MAX_STEPS == 100  # streak still tops out at double
+    assert hi * 2 == 3600  # so a 1x player's best possible daily is 3,600 (was 3,000)
