@@ -267,6 +267,11 @@ balance; `/candy help` explains it in Discord):
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
 
+### Economy stats (`/candystats`)
+Server managers only, private reply: players and how many were active in the last 24h, candy in circulation (total, average,
+richest), workers hired, the lottery pot, what the bot has won or lost at coinflip, blackjack and RPS (+ means players lost
+overall), and the richest five. Use it to see whether the economy is inflating before it gets out of hand.
+
 ### Short commands
 The everyday commands also work without the `candy` prefix, as slash or `!` commands: `work`, `claim` (the daily reward;
 `!daily` already belongs to GuessYear), `bal`, `flip`, `pay`, `steal`, `shop`, `buy`, `top`, `inv`,

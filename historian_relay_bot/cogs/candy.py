@@ -1197,6 +1197,42 @@ class CandyCog(commands.Cog):
         winner, pot = result
         await ctx.send(f"🎟️ The lottery has been drawn! <@{winner}> wins **{pot:,}** candy! 🍬")
 
+    @commands.hybrid_command(name="candystats", description="(Server managers) How the candy economy is doing.")
+    @commands.guild_only()
+    async def candystats(self, ctx: commands.Context):
+        if not await self._admin_only(ctx):
+            return
+        db, g = self.bot.db, ctx.guild.id
+        now = now_ts()
+        st = await db.candy_stats(g, now - 86400)
+        if not st["players"]:
+            await ctx.send("Nobody has a candy account yet.", ephemeral=True)
+            return
+        top = await db.candy_top(g, 5)
+        pot = await db.candy_lottery_tickets(g) * CANDY_TICKET_PRICE
+        n = int(st["players"])
+        # Player nets are the mirror image of the house's result (RPS also removes its fee), so the signs are flipped.
+        def house(net: int) -> str:
+            return f"{-net:+,} 🍬"
+        embed = discord.Embed(title="📊 Candy economy", colour=_BLUE)
+        embed.description = (
+            f"👥 **{n:,}** players · **{int(st['active']):,}** active in the last 24h\n"
+            f"🍬 **{int(st['total']):,}** candy in circulation · average **{int(st['total']) // n:,}** · richest **{int(st['richest']):,}**\n"
+            f"👷 **{int(st['workers']):,}** workers hired · 🎟️ lottery pot **{pot:,}**"
+        )
+        embed.add_field(
+            name="🎲 Gambling (what the bot has won, + means players lost)",
+            value=(
+                f"🪙 Coinflip · {int(st['flips']):,} flips · {house(int(st['coinflip_net']))}\n"
+                f"🃏 Blackjack · {int(st['bj_hands']):,} hands · {house(int(st['blackjack_net']))}\n"
+                f"✊ RPS · {int(st['rps_games']):,} matches · fees left the economy: {house(int(st['rps_net']))}"
+            ),
+            inline=False,
+        )
+        embed.add_field(name="🏆 Richest five", value="\n".join(self._board_rows("balance", top)) or "-", inline=False)
+        embed.set_footer(text="Growing fast? Raise prices or lower rewards. Shrinking? Do the opposite.")
+        await ctx.send(embed=embed, ephemeral=True, allowed_mentions=_SAFE_MENTIONS)
+
     @candy.command(name="grant", description="(Server managers) Give a member free candy.")
     async def grant(self, ctx: commands.Context, member: discord.Member, amount: commands.Range[int, 1, MAX_AMOUNT]):
         if not await self._admin_only(ctx):

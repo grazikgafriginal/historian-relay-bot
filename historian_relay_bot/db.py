@@ -2471,6 +2471,19 @@ class Database:
             (str(guild_id), int(limit)),
         )
 
+    async def candy_stats(self, guild_id: int, since: int) -> aiosqlite.Row:
+        """One-row summary of a guild's candy economy for the mod stats command. `since` = start of the "recent" window."""
+        return await self.fetchone(
+            "SELECT COUNT(*) AS players, COALESCE(SUM(candy), 0) AS total, COALESCE(MAX(candy), 0) AS richest, "
+            "COALESCE(SUM(worker_count), 0) AS workers, "
+            "COALESCE(SUM(CASE WHEN last_work_ts >= ?1 OR last_daily_ts >= ?1 THEN 1 ELSE 0 END), 0) AS active, "
+            "COALESCE(SUM(gambling_count), 0) AS flips, COALESCE(SUM(coinflip_net), 0) AS coinflip_net, "
+            "COALESCE(SUM(blackjack_hands), 0) AS bj_hands, COALESCE(SUM(blackjack_net), 0) AS blackjack_net, "
+            "COALESCE(SUM(rps_wins), 0) AS rps_games, COALESCE(SUM(rps_net), 0) AS rps_net "
+            "FROM candy_users WHERE guild_id=?2",
+            (int(since), str(guild_id)),
+        )
+
     async def candy_rank(self, guild_id: int, user_id: int, board: str = "balance") -> Optional[tuple[int, int]]:
         """(1-based rank, number of ranked accounts) on a board, or None if the user isn't on it."""
         col, cond = self._CANDY_BOARDS[board]
