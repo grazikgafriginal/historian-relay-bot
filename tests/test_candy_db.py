@@ -401,6 +401,7 @@ def test_migration_upgrades_tables_from_the_earlier_deploy():
                 row = await db.candy_get(G, 42, create=False)
                 assert (row["candy"], row["multiplier"], row["work_count"]) == (777, 4, 9)  # data intact
                 assert (row["steals_won"], row["daily_streak"], row["best_streak"]) == (0, 0, 0)  # new columns, defaulted
+                assert (row["flip_bonus_day"], row["flip_bonus_used"]) == (0, 0)  # lucky-flip columns too
                 items = await db.candy_shop_list(G)
                 assert items[0]["name"] == "Old Item" and items[0]["available_until"] is None  # still on sale
                 assert await db.candy_claim_daily(G, 42, 9_999, cooldown=1, streak_window=100) == 1  # new code works on old data
@@ -604,6 +605,7 @@ def test_jackpot_pays_triple_and_a_plain_win_pays_double_the_stake(monkeypatch):
         bot = types.SimpleNamespace(db=db, cfg=types.SimpleNamespace(CANDY_COMMAND_CHANNEL_IDS=[], CANDY_WORK_CHANNEL_IDS=[]))
         cog = candy.CandyCog(bot)
         await db.candy_goal_award(G, 1, "feeling_lucky", 0)  # keep goal bonuses out of the balance maths
+        monkeypatch.setattr(candy, "LUCKY_BONUS_PCT", 0)  # this test is about the jackpot, not the daily bonus
 
         monkeypatch.setattr(candy, "flip_coin", lambda: (True, True))
         await cog.coinflip.callback(cog, ctx, 100)
@@ -620,5 +622,126 @@ def test_jackpot_pays_triple_and_a_plain_win_pays_double_the_stake(monkeypatch):
 
         await cog.coinflip.callback(cog, ctx, 10**9)  # can't bet what you don't have, win or lose
         assert "Insufficient" in sent[-1][0].title
+
+    run_with_db(body)
+
+
+# ---------------- daily lucky coinflip bonus ----------------
+
+POOL, PCT, DAY = 2000, 20, 20_000
+
+
+def _settle(db, amount, won, *, day=DAY, win_multiple=1, user=1):
+    return db.candy_flip_settle(G, user, amount=amount, won=won, win_multiple=win_multiple, day=day,
+                                pool_per_mult=POOL, bonus_pct=PCT)
+
+
+def test_lucky_bonus_pays_extra_on_wins_inside_the_daily_pool():
+    async def body(db):
+        # win 100 inside the pool: +100 stake win, +20% of 100 lucky = +20
+        assert await _settle(db, 100, True) == (20, 100)
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 120
+        # a loss costs the plain bet (no bonus) but still uses up pool
+        assert await _settle(db, 100, False) == (0, 100)
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 20
+        # a jackpot pays 3x plus the bonus
+        assert await _settle(db, 100, True, win_multiple=3) == (20, 100)
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE + 20 + 320
+
+    run_with_db(body)
+
+
+def test_lucky_bonus_stops_at_the_pool_and_splits_a_bet_across_the_edge():
+    async def body(db):
+        await db.candy_update(G, 1, candy=100_000)
+        assert await _settle(db, 1500, True) == (300, 1500)  # 1500 of the 2000 pool used
+        # a 1000 bet only has 500 pool left: bonus on those 500 only (20% = 100)
+        assert await _settle(db, 1000, True) == (100, 500)
+        # pool is now empty: the flip is plain and fair
+        assert await _settle(db, 1000, True) == (0, 0)
+        row = await db.candy_get(G, 1)
+        assert row["flip_bonus_used"] == POOL and row["gambling_count"] == 3
+
+    run_with_db(body)
+
+
+def test_lucky_pool_resets_each_utc_day_and_scales_with_multiplier():
+    async def body(db):
+        await db.candy_update(G, 1, candy=100_000)
+        assert await _settle(db, 2000, True) == (400, 2000)  # whole pool today
+        assert await _settle(db, 500, True) == (0, 0)  # nothing left today
+        assert await _settle(db, 500, True, day=DAY + 1) == (100, 500)  # fresh pool tomorrow
+        await db.execute("UPDATE candy_users SET multiplier=5"); await db.commit()
+        assert await _settle(db, 9000, True, day=DAY + 2) == (1800, 9000)  # pool is 2000 x 5 = 10,000, so all 9,000 is lucky: 20% = 1,800
+
+    run_with_db(body)
+
+
+def test_a_bet_you_cannot_afford_is_refused_and_uses_no_pool():
+    async def body(db):
+        assert await _settle(db, 10_000, True) is None
+        row = await db.candy_get(G, 1)
+        assert row["candy"] == CANDY_STARTING_BALANCE and row["flip_bonus_used"] == 0 and row["gambling_count"] == 0
+
+    run_with_db(body)
+
+
+def test_concurrent_flips_can_never_draw_more_than_one_pool_a_day():
+    async def body(db):
+        await db.candy_update(G, 1, candy=1_000_000)
+        results = await asyncio.gather(*[_settle(db, 500, True) for _ in range(40)])  # 20,000 wagered vs a 2,000 pool
+        assert sum(lucky for _, lucky in results) == POOL
+        assert sum(bonus for bonus, _ in results) == POOL * PCT // 100
+
+    run_with_db(body)
+
+
+def test_lucky_bonus_is_worth_a_small_bounded_amount_per_day():
+    """Guardrail: a real reason to flip daily, but far too small (and capped) to farm."""
+    from historian_relay_bot.cogs.candy import (
+        COINFLIP_WIN_CHANCE, DAILY_RANGE, LUCKY_BONUS_PCT, LUCKY_POOL_PER_MULT, MAX_MULTIPLIER,
+    )
+
+    daily_avg = sum(DAILY_RANGE) / 2
+    for mult in (1, MAX_MULTIPLIER):
+        expected_per_day = COINFLIP_WIN_CHANCE * (LUCKY_BONUS_PCT / 100) * LUCKY_POOL_PER_MULT * mult
+        assert 0.05 * daily_avg * mult <= expected_per_day <= 0.25 * daily_avg * mult  # 5-25% of a /daily, at any level
+    assert 0 < LUCKY_BONUS_PCT <= 25  # a bonus on top of a fair game, never a doubling
+
+
+def test_a_winning_flip_shows_the_lucky_bonus(monkeypatch):
+    import types
+
+    from historian_relay_bot.cogs import candy
+
+    async def body(db):
+        sent = []
+
+        async def send(content=None, **kw):
+            sent.append(kw["embed"])
+
+        member = types.SimpleNamespace(
+            id=1, display_name="P", display_avatar=types.SimpleNamespace(url="http://x/a.png"),
+            guild_permissions=types.SimpleNamespace(manage_guild=False),
+        )
+        ctx = types.SimpleNamespace(guild=types.SimpleNamespace(id=G), author=member, send=send,
+                                    channel=types.SimpleNamespace(id=5, parent_id=None))
+        cog = candy.CandyCog(types.SimpleNamespace(db=db, cfg=types.SimpleNamespace(CANDY_COMMAND_CHANNEL_IDS=[], CANDY_WORK_CHANNEL_IDS=[])))
+        await db.candy_goal_award(G, 1, "feeling_lucky", 0)
+        monkeypatch.setattr(candy, "flip_coin", lambda: (True, False))
+
+        await cog.coinflip.callback(cog, ctx, 100)
+        assert "You won 120 candy" in sent[-1].title and "20 lucky bonus" in sent[-1].title
+        # the balance card tells the player how much of today's pool is left
+        card = sent[-1].description
+        assert f"{candy.LUCKY_POOL_PER_MULT - 100:,} candy of bets left today" in card
+
+        monkeypatch.setattr(candy, "flip_coin", lambda: (True, True))
+        await cog.coinflip.callback(cog, ctx, 100)
+        assert "JACKPOT" in sent[-1].title and "You won 320 candy" in sent[-1].title  # 3x + bonus
+
+        await db.execute("UPDATE candy_users SET flip_bonus_used=?", (candy.LUCKY_POOL_PER_MULT,)); await db.commit()
+        await cog.coinflip.callback(cog, ctx, 100)
+        assert "lucky bonus" not in sent[-1].title and "used up for today" in sent[-1].description
 
     run_with_db(body)

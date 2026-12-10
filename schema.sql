@@ -96,6 +96,8 @@ CREATE TABLE IF NOT EXISTS guessyear_stats (
   exact_hits INTEGER NOT NULL DEFAULT 0,
   current_streak INTEGER NOT NULL DEFAULT 0,
   best_streak INTEGER NOT NULL DEFAULT 0,
+  flip_bonus_day INTEGER NOT NULL DEFAULT 0,   -- UTC day number (unix seconds // 86400) the lucky-flip pool was last used
+  flip_bonus_used INTEGER NOT NULL DEFAULT 0,  -- candy of today's lucky-flip pool already wagered
   total_distance INTEGER NOT NULL DEFAULT 0,
   duel_wins INTEGER NOT NULL DEFAULT 0,
   duel_losses INTEGER NOT NULL DEFAULT 0,

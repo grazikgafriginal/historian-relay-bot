@@ -136,6 +136,8 @@ class Database:
                 "steals_won": "INTEGER NOT NULL DEFAULT 0",
                 "daily_streak": "INTEGER NOT NULL DEFAULT 0",
                 "best_streak": "INTEGER NOT NULL DEFAULT 0",
+                "flip_bonus_day": "INTEGER NOT NULL DEFAULT 0",
+                "flip_bonus_used": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
         }
@@ -2074,6 +2076,48 @@ class Database:
             )
             await self._conn.commit()
             return cur.rowcount > 0
+
+    async def candy_flip_settle(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        amount: int,
+        won: bool,
+        win_multiple: int,
+        day: int,
+        pool_per_mult: int,
+        bonus_pct: int,
+    ) -> Optional[tuple[int, int]]:
+        """Settle one coinflip, including the daily "lucky bonus". Returns (bonus, lucky_wagered), or None if
+        the player can't cover the bet.
+
+        Each UTC `day`, the first `pool_per_mult * multiplier` candy a player wagers is "lucky": a win on that part
+        pays an extra `bonus_pct`% of it. The pool is consumed by wagers whether they win or lose, and checked and
+        spent in the same transaction as the bet, so concurrent flips can never draw more than one pool a day.
+        A win pays amount * win_multiple (1 normally, more on a jackpot) plus the bonus; a loss costs the bet.
+        """
+        await self.candy_ensure(guild_id, user_id)
+        g, u = str(guild_id), str(user_id)
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT candy, multiplier, flip_bonus_day, flip_bonus_used FROM candy_users WHERE guild_id=? AND user_id=?",
+                (g, u),
+            ) as cur:
+                row = await cur.fetchone()
+            if row["candy"] < amount:
+                return None
+            used = row["flip_bonus_used"] if row["flip_bonus_day"] == day else 0
+            lucky = max(0, min(amount, pool_per_mult * row["multiplier"] - used))
+            bonus = lucky * bonus_pct // 100 if won else 0
+            net = amount * win_multiple + bonus if won else -amount
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ?, gambling_count = gambling_count + 1, "
+                "flip_bonus_day = ?, flip_bonus_used = ? WHERE guild_id=? AND user_id=?",
+                (net, day, used + lucky, g, u),
+            )
+            await self._conn.commit()
+            return bonus, lucky
 
     async def candy_transfer(self, guild_id: int, from_user: int, to_user: int, amount: int) -> bool:
         """Move candy between accounts atomically. False if the sender can't cover it."""

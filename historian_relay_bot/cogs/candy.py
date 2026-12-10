@@ -68,6 +68,20 @@ JACKPOT_MULT = 3
 COINFLIP_WIN_CHANCE = 1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)
 
 
+# Daily lucky bonus: each UTC day, the first LUCKY_POOL_PER_MULT x (your multiplier) candy you wager on coinflips is
+# "lucky": a *win* on it pays an extra LUCKY_BONUS_PCT% of that stake. It is the reason to gamble a little every day.
+# It is capped, so it can't be farmed: the most it can be worth in expectation per day is
+#     win chance x bonus x pool  =  0.49 x 20% x 2000 = ~196 candy at 1x (~16% of a /daily, and it scales with the
+# multiplier just like /daily does). Past the pool, coinflip is the plain fair game. Losses cost the full bet, so
+# it's a real risk for a small reward, never free money.
+LUCKY_POOL_PER_MULT = 2000
+LUCKY_BONUS_PCT = 20
+
+
+def _utc_day(now: int) -> int:
+    return now // 86400
+
+
 def flip_coin() -> tuple[bool, bool]:
     """One coinflip: (won, jackpot). A jackpot is always a win."""
     won = random.random() < COINFLIP_WIN_CHANCE
@@ -251,6 +265,12 @@ class CandyCog(commands.Cog):
         return False
 
     @staticmethod
+    def _lucky_left(row, now: int) -> int:
+        """Candy of today's lucky-flip pool this player can still wager."""
+        used = row["flip_bonus_used"] if row["flip_bonus_day"] == _utc_day(now) else 0
+        return max(0, LUCKY_POOL_PER_MULT * int(row["multiplier"]) - used)
+
+    @staticmethod
     def _income_note(row) -> str:
         n = int(row["worker_count"])
         return f", earning {n * int(row['multiplier']) * WORKER_YIELD:,} candy/hour" if n else ""
@@ -261,6 +281,12 @@ class CandyCog(commands.Cog):
         # A streak that has already lapsed (no claim in the window) is shown as 0; it resets on the next claim.
         live = row["last_daily_ts"] is not None and now - row["last_daily_ts"] < STREAK_WINDOW_S
         streak = row["daily_streak"] if live else 0
+        lucky_left = self._lucky_left(row, now)
+        lucky = (
+            f"🍀 Lucky coinflip bonus: {lucky_left:,} candy of bets left today (resets <t:{(_utc_day(now) + 1) * 86400}:R>)"
+            if lucky_left
+            else f"🍀 Lucky coinflip bonus used up for today (resets <t:{(_utc_day(now) + 1) * 86400}:R>)"
+        )
         description = (
             f"**{member.display_name}**'s balance: {row['candy']:,} candy 🍬\n"
             f"Stealing attempts: {row['stealing_attempts']}\n"
@@ -270,6 +296,7 @@ class CandyCog(commands.Cog):
             f"This user has {row['worker_count']} worker(s)"
             f"{self._income_note(row)}.\n"
             f"Daily streak: {streak} day(s) 🔥 (best {row['best_streak']})\n"
+            f"{lucky}\n"
             f"{shield}"
         )
         embed = discord.Embed(title=title, description=description, colour=colour)
@@ -419,7 +446,8 @@ class CandyCog(commands.Cog):
             "`shop` — browse roles and perks; `buy <item>` to purchase; `inventory` shows what you own\n\n"
             "**Gamble**\n"
             f"`coinflip <amount>` — {COINFLIP_WIN_CHANCE:.0%} to double your bet, and 1 in {JACKPOT_ODDS} wins is a "
-            f"🎰 jackpot paying {JACKPOT_MULT}x\n"
+            f"🎰 jackpot paying {JACKPOT_MULT}x. Your first {LUCKY_POOL_PER_MULT:,} x multiplier candy wagered each day "
+            f"(UTC) earns a 🍀 +{LUCKY_BONUS_PCT}% bonus on wins\n"
             f"`ticket <n>` — lottery tickets, {CANDY_TICKET_PRICE} candy each. `pot` shows the pot.\n\n"
             "**Mischief**\n"
             "`steal @user <amount>` — risky! Stealing about a fifth of their balance is a coin flip\n"
@@ -519,21 +547,26 @@ class CandyCog(commands.Cog):
 
     # ---- gambling ----
 
-    @candy.command(name="coinflip", description="Double your bet or lose it. Rare jackpot wins pay triple!")
+    @candy.command(name="coinflip", description="Double your bet or lose it. Jackpots pay triple; a daily lucky bonus rewards the first bets.")
     async def coinflip(self, ctx: commands.Context, amount: commands.Range[int, 1, MAX_AMOUNT]):
         if not await self._gate(ctx):
             return
         won, jackpot = flip_coin()
-        gain = amount * JACKPOT_MULT if jackpot else amount
-        ok = await self.bot.db.candy_update(
-            ctx.guild.id, ctx.author.id, candy=gain if won else -amount, gambling_count=1, require_candy=amount
+        settled = await self.bot.db.candy_flip_settle(
+            ctx.guild.id, ctx.author.id,
+            amount=amount, won=won, win_multiple=JACKPOT_MULT if jackpot else 1,
+            day=_utc_day(now_ts()), pool_per_mult=LUCKY_POOL_PER_MULT, bonus_pct=LUCKY_BONUS_PCT,
         )
-        if not ok:
+        if settled is None:
             await self._reply(ctx, "Insufficient funds.", _RED)
-        elif jackpot:
-            await self._reply(ctx, f"🎰 JACKPOT! You won {gain:,} candy ({JACKPOT_MULT}x your bet)!", _GOLD)
+            return
+        bonus, _lucky = settled
+        lucky_note = f" 🍀 (incl. {bonus:,} lucky bonus)" if bonus else ""
+        if jackpot:
+            total = amount * JACKPOT_MULT + bonus
+            await self._reply(ctx, f"🎰 JACKPOT! You won {total:,} candy ({JACKPOT_MULT}x your bet)!{lucky_note}", _GOLD)
         elif won:
-            await self._reply(ctx, f"You won {amount:,} candy!", _GREEN)
+            await self._reply(ctx, f"You won {amount + bonus:,} candy!{lucky_note}", _GREEN)
         else:
             await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True)  # losing still counts as a flip
 
