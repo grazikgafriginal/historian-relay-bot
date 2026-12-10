@@ -551,7 +551,7 @@ def test_losing_a_coinflip_still_settles_goals(monkeypatch):
         await cog.coinflip.callback(cog, ctx, 10)
 
         assert "lost" in sent[0].title
-        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!", "▶ What next?"]
+        assert [f.name for f in sent[0].fields] == ["🏆 Goal complete!", "▶ What next?", "💡 What to buy"]
         assert "feeling_lucky" in await db.candy_goals_done(G, 1)
         assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 10 + 250  # lost 10, +250 bonus
 

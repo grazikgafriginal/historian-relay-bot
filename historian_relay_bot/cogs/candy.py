@@ -336,6 +336,29 @@ class CandyCog(commands.Cog):
             parts.append(f"🎯 **Goal:** {goal.name}: {goal.hint} ({progress}) for **+{goal.reward:,}** 🍬")
         return "\n".join(parts)
 
+    @staticmethod
+    def _buy_hint(row) -> str:
+        """What the next worker and the next upgrade would give, with real numbers, so "save or spend?" has an answer."""
+        have, mult, workers = int(row["candy"]), int(row["multiplier"]), int(row["worker_count"])
+        lines = []
+        worker_cost = None
+        if workers < MAX_WORKERS:
+            worker_cost = candy_worker_cost(workers, 1, WORKER_BASE_COST, WORKER_COST_STEP)
+            per_hour = WORKER_YIELD * mult
+            hours = worker_cost / per_hour
+            payback = f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.1f} days"
+            mark = "✅" if have >= worker_cost else "🔒"
+            lines.append(f"{mark} **Next worker:** {worker_cost:,} 🍬 → +{per_hour:,}/hour, pays for itself in ~{payback}")
+        if mult < MAX_MULTIPLIER:
+            cost = UPGRADE_BASE_COST + UPGRADE_STEP_COST * mult
+            gain = f"+{(WORK_RANGE[0] + WORK_RANGE[1]) // 2:,} per `work`"
+            if workers:
+                gain += f", +{workers * WORKER_YIELD:,}/hour from your workers"
+            lines.append(f"{'✅' if have >= cost else '🔒'} **Upgrade to {mult + 1}x:** {cost:,} 🍬 → {gain}")
+        if worker_cost is not None and have < worker_cost:
+            lines.append(f"*You have {have:,}: keep working to afford the next worker.*")
+        return "\n".join(lines)
+
     async def _card(
         self, ctx: commands.Context, member: discord.abc.User, row, title: str, colour: discord.Colour,
         *, won: Optional[list] = None,
@@ -357,6 +380,9 @@ class CandyCog(commands.Cog):
             )
         done = await self.bot.db.candy_goals_done(g, u)
         embed.add_field(name="▶ What next?", value=self._next_step(row, done, now_ts()), inline=False)
+        hint = self._buy_hint(row)
+        if hint:
+            embed.add_field(name="💡 What to buy", value=hint, inline=False)
         return embed
 
     async def _reply(

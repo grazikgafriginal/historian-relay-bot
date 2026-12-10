@@ -75,7 +75,7 @@ def test_a_brand_new_players_first_card_welcomes_them_and_shows_what_is_ready_an
         cog, ctx, sent = build(db)
         await cog.work.callback(cog, ctx)
         embed = sent[0][0]
-        assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?"]   # First Shift just done
+        assert names(embed) == ["👋 Welcome to the candy event!", "🏆 Goal complete!", "▶ What next?", "💡 What to buy"]   # First Shift just done
         welcome = field(embed, "👋 Welcome to the candy event!")
         assert "1,000" in welcome and "/candy work" in welcome and "/candy goals" in welcome
         nxt = field(embed, "▶ What next?")
@@ -216,5 +216,48 @@ def test_every_insufficient_funds_message_says_how_much_more_is_needed():
         await check(cog.pardon.callback(cog, ctx), "You need **950** more candy to clear your stealing attempts (1,000 needed, you have 50).")
         await check(cog.pay.callback(cog, ctx, member(2), 80), "You need **30** more candy to pay P2 that much (80 needed, you have 50).")
         await check(cog.buy.callback(cog, ctx, item="Lucky Charm"), "You need **250** more candy to buy Lucky Charm (300 needed, you have 50).")
+
+    scenario(body)
+
+
+# ---------------------------------------------------------------- "What to buy"
+
+
+def test_buy_hint_gives_real_payback_numbers_and_marks_what_is_affordable():
+    row = {"candy": 100, "worker_count": 0, "multiplier": 1}
+    lines = candy.CandyCog._buy_hint(row).split("\n")
+    # first worker: 100 candy, 3/hour => 100/3 = 33.3 hours
+    assert lines[0] == "✅ **Next worker:** 100 🍬 → +3/hour, pays for itself in ~33h"
+    assert lines[1] == "🔒 **Upgrade to 2x:** 3,000 🍬 → +90 per `work`"     # no workers yet, so nothing per hour
+    assert len(lines) == 2
+
+    row = {"candy": 40, "worker_count": 4, "multiplier": 2}
+    lines = candy.CandyCog._buy_hint(row).split("\n")
+    assert lines[0] == "🔒 **Next worker:** 200 🍬 → +6/hour, pays for itself in ~33h"   # 100 + 4*25 = 200; 3 x 2 per hour
+    assert lines[1] == "🔒 **Upgrade to 3x:** 4,000 🍬 → +90 per `work`, +12/hour from your workers"
+    assert lines[2] == "*You have 40: keep working to afford the next worker.*"
+
+    rich = candy.CandyCog._buy_hint({"candy": 10**6, "worker_count": 10, "multiplier": 1})
+    assert "✅ **Upgrade to 2x:**" in rich and "keep working" not in rich
+
+
+def test_buy_hint_switches_to_days_for_slow_payback_and_disappears_when_everything_is_maxed():
+    slow = candy.CandyCog._buy_hint({"candy": 0, "worker_count": 90, "multiplier": 1})
+    assert "~" in slow and "days" in slow
+    maxed = {"candy": 5, "worker_count": candy.MAX_WORKERS, "multiplier": candy.MAX_MULTIPLIER}
+    assert candy.CandyCog._buy_hint(maxed) == ""
+    only_upgrade = candy.CandyCog._buy_hint({"candy": 5, "worker_count": candy.MAX_WORKERS, "multiplier": 3})
+    assert only_upgrade.startswith("🔒 **Upgrade to 4x:**") and "Next worker" not in only_upgrade
+
+
+def test_the_hint_is_shown_on_your_own_card_only():
+    async def body(db):
+        cog, ctx, sent = build(db)
+        await db.candy_get(G, 1)
+        await db.candy_get(G, 2)
+        await cog.candy.callback(cog, ctx, None)
+        assert "💡 What to buy" in names(sent[0][0]) and "Next worker" in field(sent[0][0], "💡 What to buy")
+        await cog.candy.callback(cog, ctx, member(2))
+        assert names(sent[1][0]) == []
 
     scenario(body)
