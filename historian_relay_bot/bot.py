@@ -122,6 +122,7 @@ class HistorianRelayBot(commands.Bot):
         # Seasonal candy economy; fully off unless CANDY_ENABLED=true.
         if self.cfg.CANDY_ENABLED:
             await self.load_extension("historian_relay_bot.cogs.candy")
+            await self.load_extension("historian_relay_bot.cogs.candy_rps")
 
         # Sync commands (global sync can take time; for a single server consider guild-specific sync)
         await self.tree.sync()

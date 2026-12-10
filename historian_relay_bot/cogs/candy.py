@@ -5,7 +5,7 @@ import logging
 import math
 import random
 from dataclasses import dataclass
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Literal, Optional
 
 import discord
 from discord import app_commands
@@ -374,29 +374,55 @@ class CandyCog(commands.Cog):
         )
         await ctx.send(embed=self._profile_embed(target, row, title, _BLUE))
 
-    @candy.command(name="leaderboard", description="See the richest candy hoarders in the server.")
-    async def leaderboard(self, ctx: commands.Context):
+    @candy.command(name="leaderboard", description="Top players: richest, best coinflip winnings, or rock-paper-scissors.")
+    @app_commands.describe(board="candy = richest (default) · coinflip = biggest net coinflip winnings · rps = rock-paper-scissors")
+    async def leaderboard(self, ctx: commands.Context, board: Literal["candy", "coinflip", "rps"] = "candy"):
         if not await self._gate(ctx):
             return
         db, g = self.bot.db, ctx.guild.id
-        top = await db.candy_top(g, LEADERBOARD_SIZE)
+        key = "balance" if board == "candy" else board
+        top = await db.candy_top(g, LEADERBOARD_SIZE, key)
         if not top:
-            await ctx.send("Nobody has any candy yet. Be the first with `/candy work`!", ephemeral=True)
+            empty = {
+                "balance": "Nobody has any candy yet. Be the first with `/candy work`!",
+                "coinflip": "Nobody has flipped a coin yet. Try `/candy coinflip`!",
+                "rps": "Nobody has played rock-paper-scissors yet. Start a match with `/rps`!",
+            }[key]
+            await ctx.send(empty, ephemeral=True)
             return
-        lines = []
-        for rank, r in enumerate(top, start=1):
+        lines = [f"{_MEDALS.get(rank, f'**{rank}.**')} <@{r['user_id']}> — {self._board_line(key, r)}"
+                 for rank, r in enumerate(top, start=1)]
+        title, note = {
+            "balance": ("🍬 Candy Leaderboard", None),
+            "coinflip": ("🪙 Coinflip Winnings", "Ranked by net winnings: everything won minus everything lost."),
+            "rps": ("✊ Rock-Paper-Scissors", "Ranked by net winnings from duels."),
+        }[key]
+        embed = discord.Embed(title=title, description="\n".join(lines), colour=_BLUE)
+        mine = await db.candy_rank(g, ctx.author.id, key)
+        footer = [note] if note else []
+        if mine and mine[0] > LEADERBOARD_SIZE:
+            footer.append(f"Your rank: #{mine[0]} of {mine[1]}")
+        if footer:
+            embed.set_footer(text=" • ".join(footer))
+        await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
+
+    @staticmethod
+    def _board_line(key: str, r) -> str:
+        if key == "balance":
             extras = []
             if r["multiplier"] > 1:
                 extras.append(f"{r['multiplier']}x")
             if r["worker_count"]:
                 extras.append(f"{r['worker_count']} workers")
             suffix = f" *({', '.join(extras)})*" if extras else ""
-            lines.append(f"{_MEDALS.get(rank, f'**{rank}.**')} <@{r['user_id']}> — {r['candy']:,} 🍬{suffix}")
-        embed = discord.Embed(title="🍬 Candy Leaderboard", description="\n".join(lines), colour=_BLUE)
-        mine = await db.candy_rank(g, ctx.author.id)
-        if mine and mine[0] > LEADERBOARD_SIZE:
-            embed.set_footer(text=f"Your rank: #{mine[0]} of {mine[1]}")
-        await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
+            return f"{r['candy']:,} 🍬{suffix}"
+        if key == "coinflip":
+            flips = r["gambling_count"]
+            jackpots = f" · 🎰×{r['coinflip_jackpots']}" if r["coinflip_jackpots"] else ""
+            return f"{r['coinflip_net']:+,} 🍬 · {r['coinflip_wins']}/{flips} won ({r['coinflip_wins'] / flips:.0%}){jackpots}"
+        played = r["rps_wins"] + r["rps_losses"]
+        streak = f" · 🔥 W{r['rps_streak']}" if r["rps_streak"] >= 2 else ""
+        return f"{r['rps_net']:+,} 🍬 · {r['rps_wins']}W-{r['rps_losses']}L ({r['rps_wins'] / played:.0%}){streak}"
 
     @candy.command(name="goals", description="Your path through the candy economy, one bonus at a time.")
     async def goals(self, ctx: commands.Context):

@@ -402,6 +402,7 @@ def test_migration_upgrades_tables_from_the_earlier_deploy():
                 assert (row["candy"], row["multiplier"], row["work_count"]) == (777, 4, 9)  # data intact
                 assert (row["steals_won"], row["daily_streak"], row["best_streak"]) == (0, 0, 0)  # new columns, defaulted
                 assert (row["flip_bonus_day"], row["flip_bonus_used"]) == (0, 0)  # lucky-flip columns too
+                assert (row["coinflip_net"], row["rps_wins"], row["rps_net"]) == (0, 0, 0)  # coinflip/RPS stats too
                 items = await db.candy_shop_list(G)
                 assert items[0]["name"] == "Old Item" and items[0]["available_until"] is None  # still on sale
                 assert await db.candy_claim_daily(G, 42, 9_999, cooldown=1, streak_window=100) == 1  # new code works on old data
@@ -743,5 +744,194 @@ def test_a_winning_flip_shows_the_lucky_bonus(monkeypatch):
         await db.execute("UPDATE candy_users SET flip_bonus_used=?", (candy.LUCKY_POOL_PER_MULT,)); await db.commit()
         await cog.coinflip.callback(cog, ctx, 100)
         assert "lucky bonus" not in sent[-1].title and "used up for today" in sent[-1].description
+
+    run_with_db(body)
+
+
+# ---------------- coinflip leaderboard stats + boards ----------------
+
+
+def test_coinflip_stats_track_net_wins_and_jackpots():
+    async def body(db):
+        kw = dict(day=DAY, pool_per_mult=0, bonus_pct=0)  # no lucky pool: isolate the stats
+        await db.candy_flip_settle(G, 1, amount=100, won=True, win_multiple=1, **kw)  # +100
+        await db.candy_flip_settle(G, 1, amount=100, won=False, win_multiple=1, **kw)  # -100
+        await db.candy_flip_settle(G, 1, amount=100, won=True, win_multiple=3, **kw)  # +300 jackpot
+        await db.candy_flip_settle(G, 1, amount=50, won=False, win_multiple=1, **kw)  # -50
+        row = await db.candy_get(G, 1)
+        assert (row["coinflip_net"], row["coinflip_wins"], row["coinflip_jackpots"], row["gambling_count"]) == (250, 2, 1, 4)
+        assert row["candy"] == CANDY_STARTING_BALANCE + 250  # the stat is exactly the balance change
+
+    run_with_db(body)
+
+
+def test_leaderboard_boards_rank_by_their_own_stat_and_only_list_players():
+    async def body(db):
+        kw = dict(day=DAY, pool_per_mult=0, bonus_pct=0)
+        await db.candy_update(G, 9, candy=500_000)  # richest, but never flipped or played RPS
+        await db.candy_flip_settle(G, 1, amount=100, won=True, win_multiple=1, **kw)   # +100
+        await db.candy_flip_settle(G, 2, amount=300, won=True, win_multiple=1, **kw)   # +300
+        await db.candy_flip_settle(G, 3, amount=200, won=False, win_multiple=1, **kw)  # -200
+        top = await db.candy_top(G, 10, "coinflip")
+        assert [r["user_id"] for r in top] == ["2", "1", "3"]  # by net winnings; user 9 hasn't flipped so isn't listed
+        assert [r["coinflip_net"] for r in top] == [300, 100, -200]
+        assert await db.candy_rank(G, 3, "coinflip") == (3, 3)
+        assert await db.candy_rank(G, 9, "coinflip") is None
+        assert (await db.candy_top(G, 1, "balance"))[0]["user_id"] == "9"  # the balance board is unchanged
+        assert await db.candy_top(G, 10, "rps") == []  # nobody has played yet
+
+    run_with_db(body)
+
+
+# ---------------- rock-paper-scissors escrow and settlement ----------------
+
+FEE_PCT, PERF_PCT = 5, 10
+
+
+def test_escrow_takes_candy_atomically_and_refuses_what_you_cannot_afford():
+    async def body(db):
+        assert await db.candy_rps_escrow(G, "m1", 1, 400, kind="player") == "ok"
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 400
+        assert await db.candy_rps_escrow(G, "m1", 2, 5000, kind="player") == "funds"  # can't cover it: nothing taken
+        assert (await db.candy_get(G, 2))["candy"] == CANDY_STARTING_BALANCE
+        # ten spectators fire bets of 300 at once with 1000 candy each: nobody can overspend
+        results = await asyncio.gather(*[db.candy_rps_escrow(G, "m1", 3, 300, kind="spec", backing=1) for _ in range(10)])
+        assert results.count("ok") == 3 and results.count("funds") == 7
+        assert (await db.candy_get(G, 3))["candy"] == CANDY_STARTING_BALANCE - 900
+
+    run_with_db(body)
+
+
+def test_spectators_cannot_back_both_sides_or_exceed_their_cap():
+    async def body(db):
+        assert await db.candy_rps_escrow(G, "m1", 3, 100, kind="spec", backing=1, max_total=200) == "ok"
+        assert await db.candy_rps_escrow(G, "m1", 3, 100, kind="spec", backing=2, max_total=200) == "other_side"
+        assert await db.candy_rps_escrow(G, "m1", 3, 150, kind="spec", backing=1, max_total=200) == "over_cap"
+        assert await db.candy_rps_escrow(G, "m1", 3, 100, kind="spec", backing=1, max_total=200) == "ok"  # topping up to the cap is fine
+        assert (await db.candy_get(G, 3))["candy"] == CANDY_STARTING_BALANCE - 200  # refused bets took nothing
+        rows = await db.candy_rps_escrow_rows("m1")
+        assert len(rows) == 1 and rows[0]["amount"] == 200  # repeat bets are merged into one row
+
+    run_with_db(body)
+
+
+def test_refund_returns_everything_and_leaves_no_stats():
+    async def body(db):
+        await db.candy_rps_escrow(G, "m1", 1, 400, kind="player")
+        await db.candy_rps_escrow(G, "m1", 2, 400, kind="player")
+        await db.candy_rps_escrow(G, "m1", 3, 250, kind="spec", backing=1)
+        assert await db.candy_rps_refund("m1") == 3
+        for u in (1, 2, 3):
+            assert (await db.candy_get(G, u))["candy"] == CANDY_STARTING_BALANCE
+        assert await db.candy_rps_escrow_rows("m1") == []
+        assert await db.candy_rps_refund("m1") == 0  # idempotent
+        assert (await db.candy_get(G, 1))["rps_wins"] == 0
+
+    run_with_db(body)
+
+
+def test_a_restart_refunds_every_orphaned_match():
+    async def body(db):
+        await db.candy_rps_escrow(G, "old1", 1, 100, kind="player")
+        await db.candy_rps_escrow(G, "old2", 2, 700, kind="player")
+        await db.candy_rps_escrow(G, "old2", 3, 50, kind="spec", backing=2)
+        assert await db.candy_rps_refund_all() == 3
+        assert [(await db.candy_get(G, u))["candy"] for u in (1, 2, 3)] == [CANDY_STARTING_BALANCE] * 3
+
+    run_with_db(body)
+
+
+def test_settle_pays_from_escrow_records_stats_and_conserves_candy():
+    async def body(db):
+        await db.candy_rps_escrow(G, "m1", 1, 100, kind="player")           # A
+        await db.candy_rps_escrow(G, "m1", 2, 100, kind="player")           # B
+        await db.candy_rps_escrow(G, "m1", 3, 200, kind="spec", backing=1)  # backs A
+        await db.candy_rps_escrow(G, "m1", 4, 100, kind="spec", backing=2)  # backs B
+        await db.candy_rps_escrow(G, "m1", 5, 100, kind="spec", backing=1)  # backs A
+        total_before = sum([(await db.candy_get(G, u))["candy"] for u in range(1, 6)])  # everything outside escrow
+        res = await db.candy_rps_settle("m1", 1, 2, fee_pct=FEE_PCT, performance_pct=PERF_PCT)  # A beats B
+        assert res is not None and res.fee == 15
+        bal = {u: (await db.candy_get(G, u))["candy"] for u in range(1, 6)}
+        start = CANDY_STARTING_BALANCE
+        assert bal[1] == start - 100 + 201 + 0   # staked 100, won 190 + 11 from the losing spectators
+        assert bal[2] == start - 100             # loser lost their stake
+        assert bal[3] == start - 200 + 256       # backed the winner: bet back + share
+        assert bal[4] == start - 100             # backed the loser: nothing back
+        assert bal[5] == start - 100 + 128
+        # conservation: candy outside escrow afterwards == before + everything in escrow - the fee
+        assert sum(bal.values()) == total_before + (100 + 100 + 200 + 100 + 100) - res.fee
+        a, b = await db.candy_get(G, 1), await db.candy_get(G, 2)
+        assert (a["rps_wins"], a["rps_losses"], a["rps_streak"], a["rps_net"]) == (1, 0, 1, 101)
+        assert (b["rps_wins"], b["rps_losses"], b["rps_streak"], b["rps_net"]) == (0, 1, 0, -100)
+        assert await db.candy_rps_escrow_rows("m1") == []
+        # a settled match can never be paid twice
+        assert await db.candy_rps_settle("m1", 1, 2, fee_pct=FEE_PCT, performance_pct=PERF_PCT) is None
+        assert (await db.candy_get(G, 1))["candy"] == bal[1]
+
+    run_with_db(body)
+
+
+def test_streak_resets_on_a_loss_and_the_rps_board_ranks_by_net():
+    async def body(db):
+        for i, (w, l) in enumerate([(1, 2), (1, 2), (2, 1)]):
+            await db.candy_rps_escrow(G, f"m{i}", w, 100, kind="player")
+            await db.candy_rps_escrow(G, f"m{i}", l, 100, kind="player")
+            await db.candy_rps_settle(f"m{i}", w, l, fee_pct=FEE_PCT, performance_pct=PERF_PCT)
+        one, two = await db.candy_get(G, 1), await db.candy_get(G, 2)
+        assert (one["rps_wins"], one["rps_losses"], one["rps_streak"]) == (2, 1, 0)  # lost the third: streak reset
+        assert (two["rps_wins"], two["rps_losses"], two["rps_streak"]) == (1, 2, 1)
+        top = await db.candy_top(G, 10, "rps")
+        assert [r["user_id"] for r in top] == ["1", "2"]  # +90 +90 -100 = +80 vs -100 -100 +90 = -110
+        assert [r["rps_net"] for r in top] == [80, -110]
+
+    run_with_db(body)
+
+
+def test_leaderboard_command_renders_each_board(monkeypatch):
+    import types
+
+    from historian_relay_bot.cogs import candy
+
+    async def body(db):
+        sent = []
+
+        async def send(content=None, **kw):
+            sent.append((content, kw.get("embed"), kw.get("ephemeral")))
+
+        member = types.SimpleNamespace(id=7, display_name="Me", display_avatar=types.SimpleNamespace(url="http://x"),
+                                       guild_permissions=types.SimpleNamespace(manage_guild=False))
+        ctx = types.SimpleNamespace(guild=types.SimpleNamespace(id=G), author=member, send=send,
+                                    channel=types.SimpleNamespace(id=5, parent_id=None))
+        cog = candy.CandyCog(types.SimpleNamespace(db=db, cfg=types.SimpleNamespace(CANDY_COMMAND_CHANNEL_IDS=[], CANDY_WORK_CHANNEL_IDS=[])))
+
+        for board in ("candy", "coinflip", "rps"):  # empty boards say so, privately
+            await cog.leaderboard.callback(cog, ctx, board)
+            assert sent[-1][0] and sent[-1][2] is True
+        kw = dict(day=DAY, pool_per_mult=0, bonus_pct=0)
+        await db.candy_flip_settle(G, 1, amount=100, won=True, win_multiple=3, **kw)   # +300, a jackpot
+        await db.candy_flip_settle(G, 1, amount=100, won=False, win_multiple=1, **kw)  # -100
+        await cog.leaderboard.callback(cog, ctx, "coinflip")
+        embed = sent[-1][1]
+        assert embed.title == "🪙 Coinflip Winnings"
+        assert "<@1> — +200 🍬 · 1/2 won (50%) · 🎰×1" in embed.description
+        for u in (1, 2):  # u1 beats u2 twice
+            await db.candy_rps_escrow(G, "m", u, 100, kind="player")
+        await db.candy_rps_settle("m", 1, 2, fee_pct=5, performance_pct=10)
+        await cog.leaderboard.callback(cog, ctx, "rps")
+        assert "<@1> — +90 🍬 · 1W-0L (100%)" in sent[-1][1].description and "<@2> — -100 🍬 · 0W-1L (0%)" in sent[-1][1].description
+
+    run_with_db(body)
+
+
+def test_unbet_returns_a_late_bet_and_leaves_earlier_ones():
+    async def body(db):
+        await db.candy_rps_escrow(G, "m", 3, 100, kind="spec", backing=1)
+        await db.candy_rps_escrow(G, "m", 3, 50, kind="spec", backing=1)  # merged: 150 in escrow
+        await db.candy_rps_unbet("m", 3, 50)  # undo only the late 50
+        assert (await db.candy_get(G, 3))["candy"] == CANDY_STARTING_BALANCE - 100
+        assert (await db.candy_rps_escrow_rows("m"))[0]["amount"] == 100
+        await db.candy_rps_unbet("m", 3, 100)  # undo the rest: the row disappears
+        assert await db.candy_rps_escrow_rows("m") == [] and (await db.candy_get(G, 3))["candy"] == CANDY_STARTING_BALANCE
+        await db.candy_rps_unbet("m", 3, 100)  # nothing there: harmless
 
     run_with_db(body)

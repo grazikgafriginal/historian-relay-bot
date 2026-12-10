@@ -252,7 +252,7 @@ balance; `/candy help` explains it in Discord):
 | --- | --- |
 | `balance [member]` | Balance card: candy, multiplier, workers, gifts claimed, times robbed, shield. New accounts start with 1000 candy. |
 | `goals` | An eleven-step path through the economy (First Shift → Daily Grind → Hired Help → Nest Egg → Feeling Lucky → Sticky Fingers → Climbing the Ladder → Dedicated → Small Business → Candy Baron → Maxed Out). Each pays a one-time bonus (50 up to 8,000) and the ▶️ marks the next one to go for. They complete automatically as you play, and anyone who had already reached one before goals existed is paid the next time they use a candy command. |
-| `leaderboard` | Top 10 richest members (with multiplier/workers). If you're outside the top 10, the footer shows your rank. Mentions render as names without pinging. |
+| `leaderboard [board]` | Top 10 with an optional board: **`candy`** (richest, default; shows multiplier/workers), **`coinflip`** (biggest *net* coinflip winnings: everything won minus everything lost, with win rate and jackpots) or **`rps`** (net rock-paper-scissors winnings with W-L record). If you're outside the top 10 the footer shows your rank. Mentions render as names without pinging. Coinflip and RPS boards start counting from the update (earlier results weren't recorded). |
 | `work` | Every 5 min: 60–120 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
 | `daily` | Every 20h: 600–1800 × multiplier candy. Claim again within 48h to build a **streak**: +10% per consecutive day, up to +100%. Miss the window and it resets (your best is kept). |
 | `buy_worker [n]` | Hire workers (max 100). Each earns **3 × your multiplier** candy per hour (passive income is deliberately the safe, slower option). The first costs 100 and **every worker you already own adds 25** to the next one's price (so #10 costs 325 and #100 costs 2,575; all 100 total about 134k). At 1× multiplier the first worker pays for itself in about a day and a half and the last in about 36 days; at a higher multiplier each pays back that many times faster, so upgrading makes the expensive late workers worth buying. Your balance card shows your hourly income. |
@@ -313,3 +313,31 @@ items are untouched).
 Worker pay and gift drops skip the run that would fire at startup, so redeploying never hands out
 free candy. Balances are per server and every spend is a single atomic database update, so
 simultaneous commands can't overspend or push anyone negative.
+
+### Rock-paper-scissors (`/rps`)
+`/rps bet:<n> [opponent:@member]` (or `!rps 100 @member`) is a top-level command, separate from `/candy`
+(which is close to Discord's 25-subcommand limit). It follows the candy channel restrictions.
+
+1. **Challenge.** Post a challenge to one member, or leave `opponent` empty for an open one anyone can accept.
+   Your stake is held in escrow straight away. Nobody accepts within 2 minutes (or you press Cancel) and you're refunded.
+2. **Betting window (30s).** Once someone accepts, **spectators** press *Bet on <player>*, enter an amount, and their bet is
+   escrowed. Betting closes **before the first throw**, so nobody can bet on a known result. Players can't bet on their own
+   match, a spectator can only back one side, and total spectator bets are capped at 2× the stake each.
+3. **Best of 3.** First to 2 round wins. Each round both players pick with buttons and **only you see your own pick**;
+   ties replay. Not picking within 45s forfeits the match, and if neither player picks, everyone is refunded.
+4. **Payout.** Two separate pools (and the reason is the safety of the whole thing):
+   - **The duel pot:** the winner takes both stakes minus a 5% fee.
+   - **The spectator pool:** bets on the winner's side get their bet back **plus a share of what the losing side's backers
+     lost** (85% of it, split by bet size; 10% goes to the winning player as a bonus for a good show, 5% is the fee). Backers
+     of the loser get nothing. If nobody backed one side there's nobody to win from, so every bet is simply refunded.
+
+   Because backers only win what other backers lost, **no candy is ever created**: payouts plus the fee always equal exactly
+   what went in (there's a property test for it). It also means the odds set themselves: if everyone backs the favourite the
+   losing pool is tiny and backers get barely more than their bet back, while a lone backer of the underdog gets a lot. The
+   betting card shows each side's live "returns ~N× if they win" and each player's W-L record and win streak so spectators can
+   judge the form. Records are *displayed*, deliberately **not** used to set payouts: pricing by win rate invites players to
+   lose on purpose to look weak and then cash in, and rock-paper-scissors win rates over a few games are mostly luck anyway.
+
+Matches live in memory. Every staked or bet candy sits in a database escrow table until the match settles or is refunded, so a
+restart or crash can't lose anyone's candy: anything left in escrow is refunded when the bot starts, and a clean shutdown
+refunds in-flight matches. Dead buttons on an old match message simply do nothing.

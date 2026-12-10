@@ -98,6 +98,13 @@ CREATE TABLE IF NOT EXISTS guessyear_stats (
   best_streak INTEGER NOT NULL DEFAULT 0,
   flip_bonus_day INTEGER NOT NULL DEFAULT 0,   -- UTC day number (unix seconds // 86400) the lucky-flip pool was last used
   flip_bonus_used INTEGER NOT NULL DEFAULT 0,  -- candy of today's lucky-flip pool already wagered
+  coinflip_net INTEGER NOT NULL DEFAULT 0,        -- lifetime coinflip profit (wins minus losses), the coinflip leaderboard
+  coinflip_wins INTEGER NOT NULL DEFAULT 0,
+  coinflip_jackpots INTEGER NOT NULL DEFAULT 0,
+  rps_wins INTEGER NOT NULL DEFAULT 0,
+  rps_losses INTEGER NOT NULL DEFAULT 0,
+  rps_net INTEGER NOT NULL DEFAULT 0,             -- lifetime rock-paper-scissors profit as a player
+  rps_streak INTEGER NOT NULL DEFAULT 0,          -- current rock-paper-scissors win streak
   total_distance INTEGER NOT NULL DEFAULT 0,
   duel_wins INTEGER NOT NULL DEFAULT 0,
   duel_losses INTEGER NOT NULL DEFAULT 0,
@@ -389,4 +396,17 @@ CREATE TABLE IF NOT EXISTS candy_goals (
   goal_id TEXT NOT NULL,
   achieved_at INTEGER NOT NULL,
   PRIMARY KEY (guild_id, user_id, goal_id)
+);
+
+-- Rock-paper-scissors: candy held in escrow while a match is live (player stakes and spectator bets). Rows exist only
+-- during a match; they are deleted when it settles or is refunded, and any left over after a restart are refunded.
+CREATE TABLE IF NOT EXISTS candy_rps_escrow (
+  match_id TEXT NOT NULL,
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  kind TEXT NOT NULL,        -- 'player' or 'spec'
+  backing TEXT,              -- spectators: the player they bet on
+  amount INTEGER NOT NULL,
+  created_at INTEGER NOT NULL,
+  PRIMARY KEY (match_id, user_id, kind)
 );

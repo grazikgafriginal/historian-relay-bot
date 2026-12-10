@@ -1,0 +1,533 @@
+"""/rps: rock-paper-scissors duels for candy, with spectator betting.
+
+Flow of one match (see RPSMatch.run):
+
+  lobby    A player posts a challenge (open to anyone, or aimed at one member) and their stake is escrowed.
+           Another member accepts and matches the stake.
+  betting  For BET_WINDOW_S seconds spectators can bet on either player with the buttons. Bets are escrowed
+           immediately, and betting closes before the first throw, so nobody can bet on a known result.
+  playing  Best of 3: first to WINS_NEEDED round wins. Each round both players secretly pick with buttons (only
+           you see your own pick). Ties replay. A player who doesn't pick in time forfeits the match.
+  settled  Payouts come out of escrow in one database transaction (see utils/rps.py for the money model).
+
+Every candy that is staked or bet is held in the candy_rps_escrow table until the match settles or is refunded, so a
+crash or restart can't lose anyone's candy: leftovers are refunded when the cog loads.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+import uuid
+from typing import Optional
+
+import discord
+from discord import app_commands
+from discord.ext import commands
+
+from historian_relay_bot.utils.rps import (
+    EMOJI,
+    MOVES,
+    resolve_round,
+    spectator_return_multiple,
+)
+
+log = logging.getLogger("historian_relay.candy_rps")
+
+# --- Tunables (module-level so tests can shrink the timers) ---
+LOBBY_TIMEOUT_S = 120  # how long an unanswered challenge stays open
+BET_WINDOW_S = 30  # spectators can bet during this window, before the first throw
+ROUND_TIMEOUT_S = 45  # a player who hasn't picked by then forfeits
+ROUND_REVEAL_S = 3  # pause showing a round's result before the next one
+WINS_NEEDED = 2  # best of 3
+MAX_ROUNDS = 9  # safety net against endless ties: refund everyone
+MIN_BET = 10  # per player
+SPECTATOR_MIN_BET = 10
+SPECTATOR_MAX_X_STAKE = 2  # a spectator can wager at most this many times the players' stake in total
+FEE_PCT = 5  # removed from the economy: 5% of the duel pot and of the losing spectators' pool
+PERFORMANCE_PCT = 10  # of the losing spectators' pool, to the winning player (rewards a show worth betting on)
+MAX_AMOUNT = 1_000_000_000
+
+_NO_MENTIONS = discord.AllowedMentions.none()
+_BLUE = discord.Colour.blue()
+_GREEN = discord.Colour.green()
+_RED = discord.Colour.red()
+_GOLD = discord.Colour.gold()
+
+
+class _LobbyView(discord.ui.View):
+    def __init__(self, match: "RPSMatch"):
+        super().__init__(timeout=None)
+        self.match = match
+
+    @discord.ui.button(label="Accept", emoji="⚔️", style=discord.ButtonStyle.success)
+    async def accept(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.match.on_accept(interaction)
+
+    @discord.ui.button(label="Cancel", style=discord.ButtonStyle.secondary)
+    async def cancel(self, interaction: discord.Interaction, button: discord.ui.Button):
+        await self.match.on_cancel(interaction)
+
+
+class _BetModal(discord.ui.Modal):
+    def __init__(self, match: "RPSMatch", side: discord.Member):
+        super().__init__(title=f"Bet on {side.display_name}"[:45])
+        self.match, self.side = match, side
+        self.amount = discord.ui.TextInput(label="How much candy?", placeholder="e.g. 100", min_length=1, max_length=12)
+        self.add_item(self.amount)
+
+    async def on_submit(self, interaction: discord.Interaction):
+        await self.match.on_bet_submit(interaction, self.side, str(self.amount.value))
+
+
+class _BetView(discord.ui.View):
+    def __init__(self, match: "RPSMatch"):
+        super().__init__(timeout=None)
+        for player in match.players:
+            button = discord.ui.Button(
+                label=f"Bet on {player.display_name}"[:80], emoji="🎟️", style=discord.ButtonStyle.primary
+            )
+            button.callback = self._make_callback(match, player)
+            self.add_item(button)
+
+    @staticmethod
+    def _make_callback(match: "RPSMatch", player: discord.Member):
+        async def callback(interaction: discord.Interaction):
+            await match.on_bet_click(interaction, player)
+
+        return callback
+
+
+class _MoveView(discord.ui.View):
+    def __init__(self, match: "RPSMatch"):
+        super().__init__(timeout=None)
+        for move in MOVES:
+            button = discord.ui.Button(label=move.title(), emoji=EMOJI[move], style=discord.ButtonStyle.secondary)
+            button.callback = self._make_callback(match, move)
+            self.add_item(button)
+
+    @staticmethod
+    def _make_callback(match: "RPSMatch", move: str):
+        async def callback(interaction: discord.Interaction):
+            await match.on_move(interaction, move)
+
+        return callback
+
+
+class RPSMatch:
+    """One duel, from challenge to payout. Everything the buttons do is a method here, which keeps it testable."""
+
+    def __init__(self, cog: "RPSCog", ctx: commands.Context, challenger: discord.Member,
+                 target: Optional[discord.Member], bet: int):
+        self.cog, self.db = cog, cog.bot.db
+        self.guild_id = ctx.guild.id
+        self.match_id = uuid.uuid4().hex
+        self.challenger, self.target, self.opponent = challenger, target, None
+        self.bet = bet
+        self.phase = "lobby"  # lobby -> betting -> playing -> done
+        self.message: Optional[discord.Message] = None
+        self.task: Optional[asyncio.Task] = None
+        self._settled = False  # the winner has been paid and announced: nothing may overwrite that
+
+        self.accepted = asyncio.Event()
+        self.cancelled = False
+        self._accepting = False  # set synchronously so two simultaneous accepts can't both win
+
+        self.records: dict[int, object] = {}  # player id -> account row (for the win-rate display)
+        self.bets: dict[int, tuple[int, int]] = {}  # spectator id -> (player they back, their total bet)
+        self.betting_ends = 0
+
+        self.moves: dict[int, str] = {}
+        self.accepting_moves = False
+        self.both_moved = asyncio.Event()
+        self.scores: dict[int, int] = {}
+        self.round_no = 0
+        self.history: list[str] = []
+
+    # ------------------------------------------------------------------ helpers
+
+    @property
+    def players(self) -> list[discord.Member]:
+        return [self.challenger] + ([self.opponent] if self.opponent else [])
+
+    def _is_player(self, user_id: int) -> bool:
+        return any(p.id == user_id for p in self.players)
+
+    @property
+    def prize(self) -> int:
+        return 2 * self.bet - 2 * self.bet * FEE_PCT // 100
+
+    def _pool(self, player_id: int) -> int:
+        return sum(total for backing, total in self.bets.values() if backing == player_id)
+
+    def _record(self, user_id: int) -> str:
+        r = self.records.get(user_id)
+        if r is None:
+            return "new player"
+        wins, losses = r["rps_wins"], r["rps_losses"]
+        if wins + losses == 0:
+            return "no matches yet"
+        text = f"{wins}W-{losses}L ({wins / (wins + losses):.0%})"
+        return text + (f" 🔥 W{r['rps_streak']}" if r["rps_streak"] >= 2 else "")
+
+    async def _edit(self, **kwargs) -> None:
+        """Edit the match message; a failed edit (deleted message, rate limit) must never break the match."""
+        if self.message is None:
+            return
+        try:
+            await self.message.edit(allowed_mentions=_NO_MENTIONS, **kwargs)
+        except discord.HTTPException:
+            log.warning("Could not edit RPS message", exc_info=True)
+
+    # ------------------------------------------------------------------ embeds
+
+    def lobby_embed(self) -> discord.Embed:
+        who = self.target.mention if self.target else "anyone"
+        embed = discord.Embed(
+            title="✊✋✌️ Rock-Paper-Scissors challenge!",
+            description=(
+                f"{self.challenger.mention} challenges {who} to a best-of-3 for **{self.bet:,}** 🍬 each.\n"
+                f"The winner takes **{self.prize:,}** 🍬. Spectators will be able to bet once the match starts."
+            ),
+            colour=_BLUE,
+        )
+        embed.set_footer(text=f"Open for {LOBBY_TIMEOUT_S}s")
+        return embed
+
+    def betting_embed(self) -> discord.Embed:
+        a, b = self.players
+        pa, pb = self._pool(a.id), self._pool(b.id)
+        embed = discord.Embed(
+            title="🎟️ Place your bets!",
+            description=(
+                f"**{a.display_name}** vs **{b.display_name}** for **{self.bet:,}** 🍬 each. The winner takes **{self.prize:,}**.\n"
+                f"Spectators can bet below; betting closes <t:{self.betting_ends}:R>, before the first throw."
+            ),
+            colour=_GOLD,
+        )
+        for p, mine, other in ((a, pa, pb), (b, pb, pa)):
+            odds = spectator_return_multiple(mine, other, FEE_PCT, PERFORMANCE_PCT)
+            returns = f"returns ~{odds:.2f}x if they win" if mine and other else "no payout yet: needs bets on both sides"
+            embed.add_field(name=p.display_name, value=f"{self._record(p.id)}\nBacked: **{mine:,}** 🍬 · {returns}", inline=True)
+        embed.set_footer(
+            text=f"Backers of the winner split what the losing backers lost, so a heavy favourite pays little. "
+                 f"Max {SPECTATOR_MAX_X_STAKE}x the stake per spectator."
+        )
+        return embed
+
+    def round_embed(self, *, revealed: bool = False) -> discord.Embed:
+        a, b = self.players
+        score = f"**{a.display_name}** {self.scores.get(a.id, 0)} – {self.scores.get(b.id, 0)} **{b.display_name}**"
+        embed = discord.Embed(title=f"Round {self.round_no} · first to {WINS_NEEDED}", colour=_BLUE)
+        embed.description = score + ("\n\n" + "\n".join(self.history) if self.history else "")
+        if not revealed:
+            locked = [f"✅ {p.display_name}" if p.id in self.moves else f"⏳ {p.display_name}" for p in (a, b)]
+            embed.add_field(
+                name="Choose your throw below (only you can see your pick)",
+                value=" · ".join(locked) + f"\nPick within {ROUND_TIMEOUT_S}s or forfeit.",
+                inline=False,
+            )
+        return embed
+
+    # ------------------------------------------------------------------ lifecycle
+
+    async def run(self) -> None:
+        try:
+            if not await self._lobby():
+                return
+            await self._betting()
+            await self._play()
+        except asyncio.CancelledError:
+            await self._abort("The bot is restarting, so this match was cancelled and everyone was refunded.")
+            raise
+        except Exception:
+            log.exception("RPS match crashed")
+            await self._abort("Something went wrong, so this match was cancelled and everyone was refunded.")
+        finally:
+            self.phase = "done"
+            self.cog._forget(self)
+
+    async def _abort(self, text: str, colour: discord.Colour = _RED) -> None:
+        if self._settled:
+            return
+        self.phase = "done"
+        try:
+            await self.db.candy_rps_refund(self.match_id)
+        except Exception:
+            log.exception("RPS refund failed for match %s", self.match_id)
+        await self._edit(embed=discord.Embed(title="Match cancelled", description=text, colour=colour), view=None)
+
+    async def _lobby(self) -> bool:
+        try:
+            await asyncio.wait_for(self.accepted.wait(), LOBBY_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            await self._abort("Nobody accepted the challenge in time. Your stake was refunded.")
+            return False
+        if self.cancelled:
+            await self._abort("The challenge was cancelled and the stake refunded.")
+            return False
+        return True
+
+    async def _betting(self) -> None:
+        for p in self.players:
+            self.records[p.id] = await self.db.candy_get(self.guild_id, p.id)
+        self.phase = "betting"
+        self.betting_ends = int(time.time()) + int(BET_WINDOW_S)
+        await self._edit(content=None, embed=self.betting_embed(), view=_BetView(self))
+        await asyncio.sleep(BET_WINDOW_S)
+        self.phase = "playing"  # from here on, bets are refused
+
+    async def _play(self) -> None:
+        a, b = self.players
+        self.scores = {a.id: 0, b.id: 0}
+        while True:
+            self.round_no += 1
+            self.moves.clear()
+            self.both_moved.clear()
+            self.accepting_moves = True
+            await self._edit(embed=self.round_embed(), view=_MoveView(self))
+            try:
+                await asyncio.wait_for(self.both_moved.wait(), ROUND_TIMEOUT_S)
+            except asyncio.TimeoutError:
+                self.accepting_moves = False
+                missing = [p for p in (a, b) if p.id not in self.moves]
+                if len(missing) == 2:
+                    await self._abort("Neither player picked in time, so it's a draw and everyone was refunded.")
+                    return
+                loser = missing[0]
+                winner = b if loser.id == a.id else a
+                await self._settle(winner, loser, f"**{loser.display_name}** didn't pick in time and forfeits.")
+                return
+            self.accepting_moves = False
+
+            first, second = self.moves[a.id], self.moves[b.id]
+            outcome = resolve_round(first, second)
+            throws = f"{EMOJI[first]} {a.display_name} vs {EMOJI[second]} {b.display_name}"
+            if outcome == 0:
+                result = f"Round {self.round_no}: {throws}: **tie**, replay!"
+            else:
+                round_winner = a if outcome == 1 else b
+                self.scores[round_winner.id] += 1
+                result = f"Round {self.round_no}: {throws}: **{round_winner.display_name}** wins the round"
+            self.history.append(result)
+
+            winner = next((p for p in (a, b) if self.scores[p.id] >= WINS_NEEDED), None)
+            if winner is not None:
+                loser = b if winner.id == a.id else a
+                await self._settle(winner, loser, "Best of 3 decided!")
+                return
+            if self.round_no >= MAX_ROUNDS:
+                await self._abort("Too many tied rounds, so it's a draw and everyone was refunded.")
+                return
+            await self._edit(embed=self.round_embed(revealed=True), view=None)
+            await asyncio.sleep(ROUND_REVEAL_S)
+
+    async def _settle(self, winner: discord.Member, loser: discord.Member, how: str) -> None:
+        self.phase = "done"
+        result = await self.db.candy_rps_settle(
+            self.match_id, winner.id, loser.id, fee_pct=FEE_PCT, performance_pct=PERFORMANCE_PCT
+        )
+        if result is None:  # nothing in escrow: already settled or refunded
+            await self._abort("This match could not be settled, so any stakes were refunded.")
+            return
+        self._settled = True
+        embed = discord.Embed(
+            title=f"🏆 {winner.display_name} wins!",
+            description="\n".join([how, *self.history]),
+            colour=_GOLD,
+        )
+        embed.add_field(
+            name="Prize",
+            value=f"{winner.mention} takes **{result.duel_prize:,}** 🍬"
+            + (f" + **{result.performance_bonus:,}** 🍬 from the crowd" if result.performance_bonus else ""),
+            inline=False,
+        )
+        if result.spectators_settled:
+            lines = [f"<@{uid}> **+{gain:,}** 🍬" for uid, gain in sorted(result.spectator_winnings.items(), key=lambda kv: -kv[1])[:8]]
+            embed.add_field(name="Spectators who backed the winner", value="\n".join(lines) or "-", inline=False)
+        elif self.bets:
+            embed.add_field(name="Spectators", value="Nobody was on both sides, so every bet was refunded.", inline=False)
+        if result.fee:
+            embed.set_footer(text=f"{result.fee:,} 🍬 fee removed from the economy")
+        await self._edit(embed=embed, view=None)
+
+    # ------------------------------------------------------------------ button handlers
+
+    async def on_accept(self, interaction: discord.Interaction) -> None:
+        user = interaction.user
+        send = interaction.response.send_message
+        if self.phase != "lobby" or self.opponent is not None or self._accepting:
+            return await send("Somebody already took this challenge.", ephemeral=True)
+        if user.id == self.challenger.id:
+            return await send("You can't accept your own challenge. Wait for an opponent or cancel it.", ephemeral=True)
+        if getattr(user, "bot", False):
+            return await send("Bots can't play.", ephemeral=True)
+        if self.target is not None and user.id != self.target.id:
+            return await send(f"This challenge is for {self.target.display_name}.", ephemeral=True)
+        if not self.cog._claim(self.guild_id, user.id):
+            return await send("You're already in a match. Finish it first.", ephemeral=True)
+        self._accepting = True  # no await between the check above and this line
+        status = await self.db.candy_rps_escrow(self.guild_id, self.match_id, user.id, self.bet, kind="player")
+        if status != "ok":
+            self._accepting = False
+            self.cog._release(self.guild_id, user.id)
+            return await send(f"You need {self.bet:,} candy to accept this challenge.", ephemeral=True)
+        if self.phase == "done" or self.cancelled:  # the challenge expired while we were escrowing: give it back
+            await self.db.candy_rps_refund(self.match_id)
+            self.cog._release(self.guild_id, user.id)
+            return await send("Too late, that challenge just ended. Your stake was returned.", ephemeral=True)
+        self.opponent = user
+        self.accepted.set()
+        await interaction.response.defer()
+
+    async def on_cancel(self, interaction: discord.Interaction) -> None:
+        if interaction.user.id != self.challenger.id:
+            return await interaction.response.send_message("Only the challenger can cancel this.", ephemeral=True)
+        if self.opponent is not None or self.phase != "lobby":
+            return await interaction.response.send_message("The match has already started.", ephemeral=True)
+        self.cancelled = True
+        self.accepted.set()
+        await interaction.response.defer()
+
+    async def on_bet_click(self, interaction: discord.Interaction, side: discord.Member) -> None:
+        if self.phase != "betting":
+            return await interaction.response.send_message("Betting is closed.", ephemeral=True)
+        if self._is_player(interaction.user.id):
+            return await interaction.response.send_message("Players can't bet on their own match.", ephemeral=True)
+        await interaction.response.send_modal(_BetModal(self, side))
+
+    async def on_bet_submit(self, interaction: discord.Interaction, side: discord.Member, text: str) -> None:
+        send = interaction.response.send_message
+        user = interaction.user
+        digits = text.replace(",", "").replace(" ", "").strip()
+        if not digits.isdigit() or int(digits) < 1:
+            return await send("Enter a whole number of candy, like `100`.", ephemeral=True)
+        amount = int(digits)
+        if self.phase != "betting":
+            return await send("Betting just closed, so your bet wasn't placed.", ephemeral=True)
+        if self._is_player(user.id):
+            return await send("Players can't bet on their own match.", ephemeral=True)
+        if amount < SPECTATOR_MIN_BET:
+            return await send(f"The minimum bet is {SPECTATOR_MIN_BET} candy.", ephemeral=True)
+        cap = max(SPECTATOR_MIN_BET, SPECTATOR_MAX_X_STAKE * self.bet)
+        status = await self.db.candy_rps_escrow(
+            self.guild_id, self.match_id, user.id, amount, kind="spec", backing=side.id, max_total=cap
+        )
+        if status == "funds":
+            return await send("You don't have enough candy for that bet.", ephemeral=True)
+        if status == "other_side":
+            return await send("You've already backed the other player. You can only back one side.", ephemeral=True)
+        if status == "over_cap":
+            return await send(f"Spectators can bet at most {cap:,} candy in total on a match with a {self.bet:,} stake.", ephemeral=True)
+        if self.phase != "betting":  # the window closed while we were talking to the database: undo it
+            await self.db.candy_rps_unbet(self.match_id, user.id, amount)
+            return await send("Betting just closed, so your bet was returned.", ephemeral=True)
+        _, total = self.bets.get(user.id, (side.id, 0))
+        self.bets[user.id] = (side.id, total + amount)
+        other = next(p for p in self.players if p.id != side.id)
+        odds = spectator_return_multiple(self._pool(side.id), self._pool(other.id), FEE_PCT, PERFORMANCE_PCT)
+        await send(
+            f"🎟️ You bet **{self.bets[user.id][1]:,}** 🍬 on **{side.display_name}**. "
+            f"If they win it returns ~{odds:.2f}x right now (the odds shift as others bet).",
+            ephemeral=True,
+        )
+        await self._edit(embed=self.betting_embed())
+
+    async def on_move(self, interaction: discord.Interaction, move: str) -> None:
+        send = interaction.response.send_message
+        uid = interaction.user.id
+        if self.phase != "playing" or not self.accepting_moves:
+            return await send("Not accepting throws right now.", ephemeral=True)
+        if not self._is_player(uid):
+            return await send("You're spectating this one. You can bet at the start of a match.", ephemeral=True)
+        if uid in self.moves:
+            return await send(f"You already locked in {EMOJI[self.moves[uid]]}. Waiting for your opponent.", ephemeral=True)
+        self.moves[uid] = move
+        await send(f"Locked in {EMOJI[move]} **{move.title()}**. Waiting for your opponent…", ephemeral=True)
+        if len(self.moves) == 2:
+            self.both_moved.set()
+        else:
+            await self._edit(embed=self.round_embed())
+
+
+class RPSCog(commands.Cog):
+    """The /rps command and the bookkeeping that keeps matches safe (who is busy, restart refunds)."""
+
+    def __init__(self, bot):
+        self.bot = bot
+        self._matches: dict[str, RPSMatch] = {}
+        self._busy: set[tuple[int, int]] = set()  # (guild, user) currently playing a match
+
+    async def cog_load(self):
+        # Matches live in memory, so a restart killed any in flight. Their candy is still in escrow: give it back.
+        refunded = await self.bot.db.candy_rps_refund_all()
+        if refunded:
+            log.info("Refunded %d stranded rock-paper-scissors stake(s)/bet(s) after a restart", refunded)
+
+    async def cog_unload(self):
+        tasks = [m.task for m in self._matches.values() if m.task is not None]
+        for t in tasks:
+            t.cancel()  # each match refunds itself when cancelled
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    # -- who is busy --
+
+    def _claim(self, guild_id: int, user_id: int) -> bool:
+        key = (guild_id, user_id)
+        if key in self._busy:
+            return False
+        self._busy.add(key)
+        return True
+
+    def _release(self, guild_id: int, user_id: int) -> None:
+        self._busy.discard((guild_id, user_id))
+
+    def _forget(self, match: RPSMatch) -> None:
+        self._matches.pop(match.match_id, None)
+        for p in match.players:
+            self._release(match.guild_id, p.id)
+
+    # -- command --
+
+    @commands.hybrid_command(
+        name="rps", description="Challenge someone to rock-paper-scissors for candy. Best of 3, with spectator bets!"
+    )
+    @app_commands.describe(
+        bet="Candy each player puts in (minimum 10)",
+        opponent="Challenge a specific member (leave empty for an open challenge anyone can accept)",
+    )
+    @commands.guild_only()
+    async def rps(self, ctx: commands.Context, bet: commands.Range[int, 10, MAX_AMOUNT], opponent: Optional[discord.Member] = None):
+        candy = self.bot.get_cog("CandyCog")
+        if candy is not None and not await candy._gate(ctx):  # same channel rules as the rest of the candy event
+            return
+        user = ctx.author
+        if bet < MIN_BET:
+            return await ctx.send(f"The minimum bet is {MIN_BET} candy.", ephemeral=True)
+        if opponent is not None and (opponent.id == user.id or opponent.bot):
+            return await ctx.send("Pick another human to challenge, or leave `opponent` empty for an open challenge.", ephemeral=True)
+        if not self._claim(ctx.guild.id, user.id):
+            return await ctx.send("You're already in a match. Finish it first.", ephemeral=True)
+
+        match = RPSMatch(self, ctx, user, opponent, bet)
+        try:
+            if await self.bot.db.candy_rps_escrow(ctx.guild.id, match.match_id, user.id, bet, kind="player") != "ok":
+                self._release(ctx.guild.id, user.id)
+                return await ctx.send(f"You need {bet:,} candy to put up that stake.", ephemeral=True)
+            match.message = await ctx.send(
+                content=opponent.mention if opponent else None,
+                embed=match.lobby_embed(),
+                view=_LobbyView(match),
+                allowed_mentions=discord.AllowedMentions(users=[opponent]) if opponent else _NO_MENTIONS,
+            )
+        except BaseException:
+            await self.bot.db.candy_rps_refund(match.match_id)  # never keep a stake for a challenge nobody can see
+            self._release(ctx.guild.id, user.id)
+            raise
+        self._matches[match.match_id] = match
+        match.task = asyncio.create_task(match.run())
+
+
+async def setup(bot):
+    await bot.add_cog(RPSCog(bot))

@@ -11,6 +11,8 @@ from typing import Any, Optional, Tuple
 import aiosqlite
 import re
 
+from historian_relay_bot.utils.rps import Bet, rps_payouts
+
 log = logging.getLogger("historian_relay.db")
 
 @dataclass(slots=True)
@@ -138,6 +140,13 @@ class Database:
                 "best_streak": "INTEGER NOT NULL DEFAULT 0",
                 "flip_bonus_day": "INTEGER NOT NULL DEFAULT 0",
                 "flip_bonus_used": "INTEGER NOT NULL DEFAULT 0",
+                "coinflip_net": "INTEGER NOT NULL DEFAULT 0",
+                "coinflip_wins": "INTEGER NOT NULL DEFAULT 0",
+                "coinflip_jackpots": "INTEGER NOT NULL DEFAULT 0",
+                "rps_wins": "INTEGER NOT NULL DEFAULT 0",
+                "rps_losses": "INTEGER NOT NULL DEFAULT 0",
+                "rps_net": "INTEGER NOT NULL DEFAULT 0",
+                "rps_streak": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
         }
@@ -2113,8 +2122,10 @@ class Database:
             net = amount * win_multiple + bonus if won else -amount
             await self._conn.execute(
                 "UPDATE candy_users SET candy = candy + ?, gambling_count = gambling_count + 1, "
-                "flip_bonus_day = ?, flip_bonus_used = ? WHERE guild_id=? AND user_id=?",
-                (net, day, used + lucky, g, u),
+                "flip_bonus_day = ?, flip_bonus_used = ?, coinflip_net = coinflip_net + ?, "
+                "coinflip_wins = coinflip_wins + ?, coinflip_jackpots = coinflip_jackpots + ? "
+                "WHERE guild_id=? AND user_id=?",
+                (net, day, used + lucky, net, int(won), int(won and win_multiple > 1), g, u),
             )
             await self._conn.commit()
             return bonus, lucky
@@ -2433,27 +2444,173 @@ class Database:
 
     # ---- leaderboard ----
 
-    async def candy_top(self, guild_id: int, limit: int = 10) -> list[aiosqlite.Row]:
-        """Richest accounts first (ties broken by who got there first, i.e. rowid)."""
+    # Each leaderboard is (column to rank by, who is eligible). Only these fixed fragments are ever put in SQL.
+    _CANDY_BOARDS = {
+        "balance": ("candy", "1=1"),
+        "coinflip": ("coinflip_net", "gambling_count > 0"),
+        "rps": ("rps_net", "(rps_wins + rps_losses) > 0"),
+    }
+
+    async def candy_top(self, guild_id: int, limit: int = 10, board: str = "balance") -> list[aiosqlite.Row]:
+        """Top accounts for a board (ties broken by who got there first, i.e. rowid)."""
+        col, cond = self._CANDY_BOARDS[board]
         return await self.fetchall(
-            "SELECT user_id, candy, multiplier, worker_count FROM candy_users WHERE guild_id=? "
-            "ORDER BY candy DESC, rowid ASC LIMIT ?",
+            "SELECT user_id, candy, multiplier, worker_count, gambling_count, coinflip_net, coinflip_wins, "
+            "coinflip_jackpots, rps_wins, rps_losses, rps_net, rps_streak "
+            f"FROM candy_users WHERE guild_id=? AND {cond} ORDER BY {col} DESC, rowid ASC LIMIT ?",
             (str(guild_id), int(limit)),
         )
 
-    async def candy_rank(self, guild_id: int, user_id: int) -> Optional[tuple[int, int]]:
-        """(1-based rank, total accounts) for a user, or None if they have no account."""
+    async def candy_rank(self, guild_id: int, user_id: int, board: str = "balance") -> Optional[tuple[int, int]]:
+        """(1-based rank, number of ranked accounts) on a board, or None if the user isn't on it."""
+        col, cond = self._CANDY_BOARDS[board]
         row = await self.fetchone(
-            "SELECT candy, rowid FROM candy_users WHERE guild_id=? AND user_id=?", (str(guild_id), str(user_id))
+            f"SELECT {col} AS v, rowid AS rid FROM candy_users WHERE guild_id=? AND user_id=? AND {cond}",
+            (str(guild_id), str(user_id)),
         )
         if row is None:
             return None
         ahead = await self.fetchone(
-            "SELECT COUNT(*) FROM candy_users WHERE guild_id=? AND (candy > ? OR (candy = ? AND rowid < ?))",
-            (str(guild_id), row["candy"], row["candy"], row["rowid"]),
+            f"SELECT COUNT(*) FROM candy_users WHERE guild_id=? AND {cond} AND ({col} > ? OR ({col} = ? AND rowid < ?))",
+            (str(guild_id), row["v"], row["v"], row["rid"]),
         )
-        total = await self.fetchone("SELECT COUNT(*) FROM candy_users WHERE guild_id=?", (str(guild_id),))
+        total = await self.fetchone(f"SELECT COUNT(*) FROM candy_users WHERE guild_id=? AND {cond}", (str(guild_id),))
         return int(ahead[0]) + 1, int(total[0])
+
+    # ---- rock-paper-scissors escrow ----
+
+    async def candy_rps_escrow(
+        self,
+        guild_id: int,
+        match_id: str,
+        user_id: int,
+        amount: int,
+        *,
+        kind: str,
+        backing: Optional[int] = None,
+        max_total: Optional[int] = None,
+    ) -> str:
+        """Move candy from a balance into a match's escrow. Returns "ok" or why not:
+        "funds" (can't afford it), "other_side" (a spectator already backs the other player), "over_cap"
+        (a spectator's total would exceed `max_total`).
+        """
+        await self.candy_ensure(guild_id, user_id)
+        g, u = str(guild_id), str(user_id)
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT amount, backing FROM candy_rps_escrow WHERE match_id=? AND user_id=? AND kind=?",
+                (match_id, u, kind),
+            ) as cur:
+                existing = await cur.fetchone()
+            if existing is not None and kind == "spec":
+                if existing["backing"] != str(backing):
+                    return "other_side"
+            if kind == "spec" and max_total is not None and (existing["amount"] if existing else 0) + amount > max_total:
+                return "over_cap"
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ? WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (amount, g, u, amount),
+            )
+            if cur.rowcount == 0:
+                return "funds"
+            await self._conn.execute(
+                """
+                INSERT INTO candy_rps_escrow(match_id, guild_id, user_id, kind, backing, amount, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(match_id, user_id, kind) DO UPDATE SET amount = amount + excluded.amount
+                """,
+                (match_id, g, u, kind, str(backing) if backing is not None else None, amount, now_ts()),
+            )
+            await self._conn.commit()
+            return "ok"
+
+    async def candy_rps_escrow_rows(self, match_id: str) -> list[aiosqlite.Row]:
+        return await self.fetchall("SELECT * FROM candy_rps_escrow WHERE match_id=?", (match_id,))
+
+    async def _rps_refund_where(self, where: str, params: tuple) -> int:
+        async with self._lock:
+            async with self._conn.execute(f"SELECT guild_id, user_id, amount FROM candy_rps_escrow WHERE {where}", params) as cur:
+                rows = await cur.fetchall()
+            for r in rows:
+                await self._conn.execute(
+                    "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?",
+                    (r["amount"], r["guild_id"], r["user_id"]),
+                )
+            await self._conn.execute(f"DELETE FROM candy_rps_escrow WHERE {where}", params)
+            await self._conn.commit()
+            return len(rows)
+
+    async def candy_rps_unbet(self, match_id: str, user_id: int, amount: int) -> None:
+        """Take back part of a spectator's escrowed bet (used when a bet lands just as betting closes)."""
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT guild_id, amount FROM candy_rps_escrow WHERE match_id=? AND user_id=? AND kind='spec'",
+                (match_id, str(user_id)),
+            ) as cur:
+                row = await cur.fetchone()
+            if row is None:
+                return
+            give_back = min(amount, row["amount"])
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?",
+                (give_back, row["guild_id"], str(user_id)),
+            )
+            if give_back >= row["amount"]:
+                await self._conn.execute(
+                    "DELETE FROM candy_rps_escrow WHERE match_id=? AND user_id=? AND kind='spec'", (match_id, str(user_id))
+                )
+            else:
+                await self._conn.execute(
+                    "UPDATE candy_rps_escrow SET amount = amount - ? WHERE match_id=? AND user_id=? AND kind='spec'",
+                    (give_back, match_id, str(user_id)),
+                )
+            await self._conn.commit()
+
+    async def candy_rps_refund(self, match_id: str) -> int:
+        """Give every stake and bet in a match back (no stats, no fee). Returns how many were refunded."""
+        return await self._rps_refund_where("match_id=?", (match_id,))
+
+    async def candy_rps_refund_all(self) -> int:
+        """Refund every escrow row. Run at startup: any row left over belongs to a match killed by a restart."""
+        return await self._rps_refund_where("1=1", ())
+
+    async def candy_rps_settle(
+        self, match_id: str, winner_id: int, loser_id: int, *, fee_pct: int, performance_pct: int
+    ):
+        """Pay out a finished duel from escrow in one transaction and record both players' results.
+
+        Returns the `Payouts` (see utils/rps.py), or None if the match has no valid escrow (already settled/refunded).
+        """
+        w, l = str(winner_id), str(loser_id)
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT guild_id, user_id, kind, backing, amount FROM candy_rps_escrow WHERE match_id=?", (match_id,)
+            ) as cur:
+                rows = await cur.fetchall()
+            players = {r["user_id"]: r for r in rows if r["kind"] == "player"}
+            if set(players) != {w, l}:
+                return None
+            stake = players[w]["amount"]
+            guild = players[w]["guild_id"]
+            bets = [Bet(r["user_id"], r["backing"], r["amount"]) for r in rows if r["kind"] == "spec"]
+            result = rps_payouts(stake, w, l, bets, fee_pct=fee_pct, performance_pct=performance_pct)
+            for user, amount in result.payouts.items():
+                await self._conn.execute(
+                    "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?", (amount, guild, user)
+                )
+            await self._conn.execute(
+                "UPDATE candy_users SET rps_wins = rps_wins + 1, rps_streak = rps_streak + 1, rps_net = rps_net + ? "
+                "WHERE guild_id=? AND user_id=?",
+                (result.payouts[w] - stake, guild, w),
+            )
+            await self._conn.execute(
+                "UPDATE candy_users SET rps_losses = rps_losses + 1, rps_streak = 0, rps_net = rps_net - ? "
+                "WHERE guild_id=? AND user_id=?",
+                (stake, guild, l),
+            )
+            await self._conn.execute("DELETE FROM candy_rps_escrow WHERE match_id=?", (match_id,))
+            await self._conn.commit()
+            return result
 
     # ---- lottery ----
 
