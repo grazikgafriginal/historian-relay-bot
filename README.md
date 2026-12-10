@@ -255,7 +255,7 @@ balance; `/candy help` explains it in Discord):
 | `leaderboard` | Top 10 richest members (with multiplier/workers). If you're outside the top 10, the footer shows your rank. Mentions render as names without pinging. |
 | `work` | Every 5 min: 50–100 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
 | `daily` | Every 20h: 500–1500 × multiplier candy. Claim again within 48h to build a **streak**: +10% per consecutive day, up to +100%. Miss the window and it resets (your best is kept). |
-| `buy_worker <n>` | 100 candy each, max 100. Each worker earns your multiplier in candy every hour. |
+| `buy_worker [n]` | Hire workers (max 100). Each earns **4 × your multiplier** candy per hour. The first costs 100 and **every worker you already own adds 25** to the next one's price (so #10 costs 325 and #100 costs 2,575; all 100 total about 134k). At 1× multiplier the first worker pays for itself in about a day and the last in about 27 days; at a higher multiplier each pays back that many times faster, so upgrading makes the expensive late workers worth buying. Your balance card shows your hourly income. |
 | `upgrade` | +1 multiplier (max 10) for 1000 + 2000 × current multiplier. |
 | `steal <member> <amount>` | Success chance is a logistic curve centred on 1/5 of the victim's balance (a fifth = coin flip, much more ≈ hopeless), minus 1% per earlier attempt. Fail and you pay a 300 candy fine to the victim. |
 | `shield <hours>` | Blocks stealing; costs (workers + 1) × 5 candy per hour and stacks with an active shield. |

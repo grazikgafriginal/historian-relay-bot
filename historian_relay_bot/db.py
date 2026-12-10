@@ -71,6 +71,14 @@ CANDY_STARTING_BALANCE = 1000
 CANDY_TICKET_PRICE = 25
 CANDY_SHOP_MAX_ITEMS = 25
 
+
+def candy_worker_cost(owned: int, number: int, base: int, step: int) -> int:
+    """Total price of `number` more workers when you already own `owned`.
+
+    Each worker costs `base` plus `step` for every worker owned before it, so the sum is closed-form.
+    """
+    return number * base + step * (number * owned + number * (number - 1) // 2)
+
 class Database:
     def __init__(self, path: str):
         self.path = path
@@ -2163,15 +2171,24 @@ class Database:
             await self._conn.commit()
             return cur.rowcount > 0
 
-    async def candy_buy_workers(self, guild_id: int, user_id: int, *, number: int, unit_cost: int, max_workers: int) -> bool:
+    async def candy_buy_workers(
+        self, guild_id: int, user_id: int, *, number: int, base_cost: int, step_cost: int, max_workers: int
+    ) -> bool:
+        """Buy `number` workers at the escalating price (see candy_worker_cost).
+
+        The price is computed in SQL from the worker count *at the moment of the UPDATE*, so two simultaneous
+        purchases can't both be charged as if the other hadn't happened.
+        """
         await self.candy_ensure(guild_id, user_id)
+        cost_sql = "(? * ? + ? * (? * worker_count + ?))"
+        cost_params = (number, base_cost, step_cost, number, number * (number - 1) // 2)
         async with self._lock:
             cur = await self._conn.execute(
-                """
-                UPDATE candy_users SET candy = candy - ?, worker_count = worker_count + ?
-                WHERE guild_id=? AND user_id=? AND candy >= ? AND worker_count + ? <= ?
+                f"""
+                UPDATE candy_users SET candy = candy - {cost_sql}, worker_count = worker_count + ?
+                WHERE guild_id=? AND user_id=? AND candy >= {cost_sql} AND worker_count + ? <= ?
                 """,
-                (number * unit_cost, number, str(guild_id), str(user_id), number * unit_cost, number, max_workers),
+                (*cost_params, number, str(guild_id), str(user_id), *cost_params, number, max_workers),
             )
             await self._conn.commit()
             return cur.rowcount > 0
@@ -2202,11 +2219,12 @@ class Database:
             await self._conn.commit()
             return cur.rowcount > 0
 
-    async def candy_pay_workers(self) -> int:
-        """Hourly payout: each worker earns the owner's multiplier in candy. Returns accounts paid."""
+    async def candy_pay_workers(self, yield_per_worker: int = 1) -> int:
+        """Hourly payout: each worker earns `yield_per_worker` x the owner's multiplier. Returns accounts paid."""
         async with self._lock:
             cur = await self._conn.execute(
-                "UPDATE candy_users SET candy = candy + worker_count * multiplier WHERE worker_count > 0"
+                "UPDATE candy_users SET candy = candy + worker_count * multiplier * ? WHERE worker_count > 0",
+                (yield_per_worker,),
             )
             await self._conn.commit()
             return cur.rowcount or 0

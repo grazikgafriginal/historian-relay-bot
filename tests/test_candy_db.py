@@ -80,19 +80,19 @@ def test_upgrade_cost_scales_and_caps():
 
 def test_workers_cap_cost_and_hourly_pay():
     async def body(db):
-        assert await db.candy_buy_workers(G, 1, number=5, unit_cost=100, max_workers=100)
+        assert await db.candy_buy_workers(G, 1, number=5, base_cost=100, step_cost=0, max_workers=100)
         assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 500
-        assert not await db.candy_buy_workers(G, 1, number=96, unit_cost=100, max_workers=100)  # cap
+        assert not await db.candy_buy_workers(G, 1, number=96, base_cost=100, step_cost=0, max_workers=100)  # cap
         await db.candy_upgrade(G, 1, base_cost=0, step_cost=0, max_multiplier=10)  # multiplier -> 2
-        assert await db.candy_pay_workers() == 1
-        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 500 + 5 * 2
+        assert await db.candy_pay_workers(3) == 1  # 5 workers x 2 multiplier x 3 per hour
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 500 + 5 * 2 * 3
 
     run_with_db(body)
 
 
 def test_shield_stacks_and_charges_per_worker():
     async def body(db):
-        await db.candy_buy_workers(G, 1, number=1, unit_cost=100, max_workers=100)  # 900 left
+        await db.candy_buy_workers(G, 1, number=1, base_cost=100, step_cost=0, max_workers=100)  # 900 left
         # (1 worker + 1) * 5 candy * 2h = 20
         assert await db.candy_buy_shield(G, 1, hours=2, now=10_000, cost_per_worker_hour=5)
         row = await db.candy_get(G, 1)
@@ -408,3 +408,57 @@ def test_migration_upgrades_tables_from_the_earlier_deploy():
                 await db.close()
 
     asyncio.run(runner())
+
+
+def test_worker_price_escalates_with_workers_already_owned():
+    from historian_relay_bot.db import candy_worker_cost
+
+    # closed form == buying them one at a time
+    for owned in (0, 3, 40):
+        for n in (1, 2, 7):
+            assert candy_worker_cost(owned, n, 100, 25) == sum(100 + 25 * (owned + i) for i in range(n))
+    assert candy_worker_cost(0, 1, 100, 25) == 100 and candy_worker_cost(10, 1, 100, 25) == 350
+
+    async def body(db):
+        await db.candy_update(G, 1, candy=1_000_000)
+        total = 0
+        for n in (1, 3, 2):  # three separate purchases: 1, then 3, then 2 workers
+            owned = (await db.candy_get(G, 1))["worker_count"]
+            assert await db.candy_buy_workers(G, 1, number=n, base_cost=100, step_cost=25, max_workers=100)
+            total += candy_worker_cost(owned, n, 100, 25)
+        row = await db.candy_get(G, 1)
+        assert row["worker_count"] == 6 and row["candy"] == CANDY_STARTING_BALANCE + 1_000_000 - total
+        assert total == sum(100 + 25 * i for i in range(6))  # = 6 workers bought in order
+
+    run_with_db(body)
+
+
+def test_escalating_worker_purchases_cannot_be_underpriced_by_racing():
+    from historian_relay_bot.db import candy_worker_cost
+
+    async def body(db):
+        await db.candy_update(G, 1, candy=9_000)  # 10,000 total
+        results = await asyncio.gather(
+            *[db.candy_buy_workers(G, 1, number=10, base_cost=100, step_cost=25, max_workers=100) for _ in range(6)]
+        )
+        row = await db.candy_get(G, 1)
+        bought = results.count(True)
+        # however the race resolves, they were charged exactly the escalating price for what they got
+        assert row["worker_count"] == bought * 10
+        assert row["candy"] == 10_000 - candy_worker_cost(0, bought * 10, 100, 25) and row["candy"] >= 0
+
+    run_with_db(body)
+
+
+def test_worker_tuning_stays_worth_buying():
+    """Guardrails for the economy numbers, so a future tweak can't quietly make workers pointless or free."""
+    from historian_relay_bot.cogs.candy import (
+        MAX_MULTIPLIER, MAX_WORKERS, WORKER_BASE_COST, WORKER_COST_STEP, WORKER_YIELD,
+    )
+
+    payback_h = lambda n, mult=1: (WORKER_BASE_COST + WORKER_COST_STEP * (n - 1)) / (WORKER_YIELD * mult)
+    assert payback_h(1) <= 36  # the first worker pays for itself within ~1.5 days
+    assert payback_h(MAX_WORKERS) <= 30 * 24  # even the last one pays back within a month...
+    assert payback_h(MAX_WORKERS, MAX_MULTIPLIER) <= 3 * 24  # ...and within 3 days once you've upgraded fully
+    assert payback_h(MAX_WORKERS) > payback_h(1) * 5  # but later workers are a real decision, not a free click
+    assert WORKER_YIELD * 24 * 5 >= 0.4 * 1000  # five early workers are worth ~half a /daily (avg 1000)

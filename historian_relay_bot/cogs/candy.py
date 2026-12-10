@@ -11,7 +11,13 @@ import discord
 from discord import app_commands
 from discord.ext import commands, tasks
 
-from historian_relay_bot.db import CANDY_SHOP_MAX_ITEMS, CANDY_STARTING_BALANCE, CANDY_TICKET_PRICE, now_ts
+from historian_relay_bot.db import (
+    CANDY_SHOP_MAX_ITEMS,
+    CANDY_STARTING_BALANCE,
+    CANDY_TICKET_PRICE,
+    candy_worker_cost,
+    now_ts,
+)
 
 log = logging.getLogger("historian_relay.candy")
 
@@ -24,7 +30,14 @@ DAILY_RANGE = (500, 1500)  # x multiplier
 UPGRADE_BASE_COST = 1000
 UPGRADE_STEP_COST = 2000  # x current multiplier
 MAX_MULTIPLIER = 10
-WORKER_COST = 100
+# Workers. Tuned with a simulation of a casual player (~1500 candy/day of active play, spent greedily on whichever of
+# workers/upgrades pays back fastest). Targets: the first worker pays for itself in about a day and 5 of them are worth
+# about half a /daily, so they matter immediately; each extra worker costs more (so there's a real "when do I stop?"
+# decision); and because worker pay scales with your multiplier, upgrading makes the expensive late workers worth it.
+#   Nth worker at 1x multiplier pays back in (base + step*(N-1)) / yield hours: #1 25h, #10 81h, #25 175h, #100 644h.
+WORKER_BASE_COST = 100  # the first worker
+WORKER_COST_STEP = 25  # every worker already owned adds this to the next one's price
+WORKER_YIELD = 4  # candy per worker per hour, x your multiplier
 MAX_WORKERS = 100
 SHIELD_COST_PER_WORKER_HOUR = 5  # x (workers + 1) x hours
 MAX_SHIELD_HOURS = 720
@@ -215,6 +228,11 @@ class CandyCog(commands.Cog):
         await ctx.send(f"This command only works in {where}.", ephemeral=True)
         return False
 
+    @staticmethod
+    def _income_note(row) -> str:
+        n = int(row["worker_count"])
+        return f", earning {n * int(row['multiplier']) * WORKER_YIELD:,} candy/hour" if n else ""
+
     def _profile_embed(self, member: discord.abc.User, row, title: str, colour: discord.Colour) -> discord.Embed:
         now = now_ts()
         shield = f"Shielded until <t:{row['shield_until']}:R>" if row["shield_until"] > now else "No active shield"
@@ -227,7 +245,8 @@ class CandyCog(commands.Cog):
             f"Candy multiplier: {row['multiplier']}x\n"
             f"Number of gifts claimed: {row['gifts_claimed']}\n"
             f"This user has been robbed {row['stolen_from']} time(s).\n"
-            f"This user has {row['worker_count']} worker(s).\n"
+            f"This user has {row['worker_count']} worker(s)"
+            f"{self._income_note(row)}.\n"
             f"Daily streak: {streak} day(s) 🔥 (best {row['best_streak']})\n"
             f"{shield}"
         )
@@ -358,7 +377,8 @@ class CandyCog(commands.Cog):
             f"`work` — mine gems every {WORK_COOLDOWN_S // 60} min ({WORK_RANGE[0]}-{WORK_RANGE[1]} x multiplier)\n"
             f"`daily` — claim every {DAILY_COOLDOWN_S // 3600}h ({DAILY_RANGE[0]}-{DAILY_RANGE[1]} x multiplier), "
             f"+{STREAK_BONUS_PCT}% per day of streak (max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
-            f"`buy_worker` — {WORKER_COST} candy each (max {MAX_WORKERS}); each earns your multiplier in candy per hour\n"
+            f"`buy_worker <n>` — hire workers (max {MAX_WORKERS}): each earns {WORKER_YIELD} x your multiplier in candy per "
+            f"hour. The first costs {WORKER_BASE_COST}, and each one you own adds {WORKER_COST_STEP} to the next\n"
             f"`upgrade` — +1 multiplier (max {MAX_MULTIPLIER}), costs {UPGRADE_BASE_COST} + {UPGRADE_STEP_COST} x current multiplier\n"
             "Watch for hourly gift drops and press the button first!\n\n"
             "**Spend**\n"
@@ -420,19 +440,29 @@ class CandyCog(commands.Cog):
             title = f"You've earned {earned:,} candy! Come back tomorrow to start a streak."
         await self._reply(ctx, title, _GREEN)
 
-    @candy.command(name="buy_worker", description="Buy workers (100 candy each) that earn candy every hour.")
-    async def buy_worker(self, ctx: commands.Context, number: commands.Range[int, 1, MAX_WORKERS]):
+    @candy.command(name="buy_worker", description="Hire workers that earn candy every hour (price rises with each one).")
+    async def buy_worker(self, ctx: commands.Context, number: commands.Range[int, 1, MAX_WORKERS] = 1):
         if not await self._gate(ctx):
             return
         db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
-        if await db.candy_buy_workers(g, u, number=number, unit_cost=WORKER_COST, max_workers=MAX_WORKERS):
-            await self._reply(ctx, f"Successfully bought {number} worker(s)!", _GREEN)
+        before = await db.candy_get(g, u)
+        cost = candy_worker_cost(int(before["worker_count"]), number, WORKER_BASE_COST, WORKER_COST_STEP)
+        if await db.candy_buy_workers(
+            g, u, number=number, base_cost=WORKER_BASE_COST, step_cost=WORKER_COST_STEP, max_workers=MAX_WORKERS
+        ):
+            owned = int(before["worker_count"]) + number
+            income = owned * int(before["multiplier"]) * WORKER_YIELD
+            msg = f"Hired {number} worker(s) for {cost:,} candy. You now earn {income:,} candy/hour."
+            if owned < MAX_WORKERS:
+                msg += f" The next one costs {candy_worker_cost(owned, 1, WORKER_BASE_COST, WORKER_COST_STEP):,}."
+            await self._reply(ctx, msg, _GREEN)
             return
         row = await db.candy_get(g, u)
         if row["worker_count"] + number > MAX_WORKERS:
             msg = f"You can't have more than {MAX_WORKERS} workers (you have {row['worker_count']})."
         else:
-            msg = f"Insufficient funds. {number} worker(s) cost {number * WORKER_COST:,} candy."
+            cost = candy_worker_cost(int(row["worker_count"]), number, WORKER_BASE_COST, WORKER_COST_STEP)
+            msg = f"Insufficient funds. Hiring {number} worker(s) costs {cost:,} candy."
         await self._reply(ctx, msg, _RED)
 
     @candy.command(name="upgrade", description="Raise your candy multiplier by 1 (cost grows with each level).")
@@ -923,7 +953,7 @@ class CandyCog(commands.Cog):
         if self._worker_loop.current_loop == 0:
             return
         try:
-            await self.bot.db.candy_pay_workers()
+            await self.bot.db.candy_pay_workers(WORKER_YIELD)
         except Exception:
             log.exception("Candy worker payout failed")
 
