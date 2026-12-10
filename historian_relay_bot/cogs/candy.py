@@ -416,6 +416,7 @@ class CandyCog(commands.Cog):
         *,
         award: Optional[bool] = None,
         detail: bool = False,
+        public: bool = False,
     ):
         """Send `title` above a profile card (the caller's by default). Failures are ephemeral on slash.
 
@@ -430,7 +431,7 @@ class CandyCog(commands.Cog):
             won = await self._award_goals(ctx.guild.id, member.id)
         row = await self.bot.db.candy_get(ctx.guild.id, member.id)
         embed = await self._card(ctx, member, row, title, colour, won=won, detail=detail)
-        await ctx.send(embed=embed, ephemeral=(colour == _RED))
+        await ctx.send(embed=embed, ephemeral=(colour == _RED and not public))
 
     async def _award_goals(self, guild_id: int, user_id: int) -> list[Goal]:
         """Complete (and pay for) every goal the player has now reached. Returns the newly completed ones."""
@@ -770,7 +771,7 @@ class CandyCog(commands.Cog):
         elif won:
             await self._reply(ctx, f"You won {amount + bonus:,} candy!{lucky_note}", _GREEN, detail=True)
         else:
-            await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True, detail=True)  # losing still counts as a flip
+            await self._reply(ctx, f"You lost {amount:,} candy!", _RED, award=True, detail=True, public=True)  # losing still counts as a flip, and is an outcome everyone can see
 
     @candy.command(name="ticket", description="Buy lottery tickets (25 candy each).")
     async def ticket(self, ctx: commands.Context, tickets: commands.Range[int, 1, 10_000]):
@@ -837,7 +838,7 @@ class CandyCog(commands.Cog):
         if fine > 0:
             await db.candy_transfer(g, u, member.id, fine)
         await self._reply(
-            ctx, f"You failed and had to pay a fine of {fine:,} candy to {member.display_name}!", _RED
+            ctx, f"You failed and had to pay a fine of {fine:,} candy to {member.display_name}!", _RED, public=True
         )
 
     @candy.command(name="shield", description="Protect yourself from stealing. Costs (workers + 1) x 5 candy per hour.")

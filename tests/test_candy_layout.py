@@ -75,3 +75,26 @@ def test_a_failed_steal_fines_in_proportion_to_the_attempt_not_a_flat_300():
             candy.random.random = real
 
     scenario(body)
+
+
+def test_a_lost_flip_and_a_failed_steal_are_public_but_errors_stay_private():
+    from test_candy_qol import G, member
+
+    async def body(db):
+        cog, ctx, sent = build(db)
+        await db.candy_get(G, 1)
+        await db.candy_get(G, 2)
+        real = candy.random.random
+        candy.random.random = lambda: 0.9999                               # lose the flip, fail the steal
+        try:
+            await cog.coinflip.callback(cog, ctx, 10)
+            assert "You lost 10 candy" in sent[-1][0].title and sent[-1][1] is False      # an outcome: everyone sees it
+            await cog.steal.callback(cog, ctx, member(2), 10)
+            assert "You failed and had to pay a fine" in sent[-1][0].title and sent[-1][1] is False
+        finally:
+            candy.random.random = real
+        await cog.coinflip.callback(cog, ctx, 10_000_000)                  # can't afford it: that is an error
+        assert "more candy" in sent[-1][0].title
+        assert sent[-1][1] is True                                         # errors stay private
+
+    scenario(body)
