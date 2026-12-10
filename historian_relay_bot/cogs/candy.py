@@ -27,8 +27,11 @@ WORK_RANGE = (50, 100)  # x multiplier
 RARE_GEM_ODDS = 101  # 1-in-101 chance of a rare gem on /candy work
 DAILY_COOLDOWN_S = 20 * 3600
 DAILY_RANGE = (500, 1500)  # x multiplier
-UPGRADE_BASE_COST = 1000
-UPGRADE_STEP_COST = 2000  # x current multiplier
+# Upgrade price = BASE + STEP x your current multiplier. The first upgrade (1x -> 2x) costs 3000, but the price climbs
+# gently: #5 costs 7000 and the last (9x -> 10x) 11000, 63000 in all. (It used to be 1000 + 2000 x multiplier, where the
+# last one alone cost 19000 and the set 99000.) Simulated pace for an optimal casual player: max multiplier in ~9 days.
+UPGRADE_BASE_COST = 2000
+UPGRADE_STEP_COST = 1000  # x current multiplier
 MAX_MULTIPLIER = 10
 # Workers. Tuned with a simulation of a casual player (~1500 candy/day of active play, spent greedily on whichever of
 # workers/upgrades pays back fastest). Targets: the first worker pays for itself in about a day and 5 of them are worth

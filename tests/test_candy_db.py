@@ -462,3 +462,25 @@ def test_worker_tuning_stays_worth_buying():
     assert payback_h(MAX_WORKERS, MAX_MULTIPLIER) <= 3 * 24  # ...and within 3 days once you've upgraded fully
     assert payback_h(MAX_WORKERS) > payback_h(1) * 5  # but later workers are a real decision, not a free click
     assert WORKER_YIELD * 24 * 5 >= 0.4 * 1000  # five early workers are worth ~half a /daily (avg 1000)
+
+
+def test_upgrade_price_curve_stays_gentle():
+    """Guardrails: the first upgrade stays affordable and later ones climb slowly, not steeply."""
+    from historian_relay_bot.cogs.candy import MAX_MULTIPLIER, UPGRADE_BASE_COST, UPGRADE_STEP_COST
+
+    price = lambda m: UPGRADE_BASE_COST + UPGRADE_STEP_COST * m
+    prices = [price(m) for m in range(1, MAX_MULTIPLIER)]
+    assert prices[0] == 3000  # first upgrade unchanged from before, so early pacing and the goals line up
+    assert prices == sorted(prices) and len(set(prices)) == len(prices)  # still gets dearer every level
+    assert prices[-1] <= 4 * prices[0]  # but the last is at most ~4x the first (it used to be ~6x)
+    assert sum(prices) <= 70_000  # and the full set is far below the old 99,000
+
+    async def body(db):
+        await db.candy_update(G, 1, candy=500_000)
+        before = (await db.candy_get(G, 1))["candy"]
+        for m in range(1, MAX_MULTIPLIER):
+            assert await db.candy_upgrade(G, 1, base_cost=UPGRADE_BASE_COST, step_cost=UPGRADE_STEP_COST, max_multiplier=MAX_MULTIPLIER)
+        row = await db.candy_get(G, 1)
+        assert row["multiplier"] == MAX_MULTIPLIER and before - row["candy"] == sum(prices)
+
+    run_with_db(body)
