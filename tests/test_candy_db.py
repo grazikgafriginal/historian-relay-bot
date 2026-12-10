@@ -156,3 +156,93 @@ def test_leaderboard_order_ties_and_rank():
         assert await db.candy_rank(G, 4) == (4, 4)
 
     run_with_db(body)
+
+
+def _add(db, name="Gold Star", price=300, role_id=None, stock=None):
+    return db.candy_shop_add(G, name=name, description="d", price=price, role_id=role_id, stock=stock)
+
+
+def test_shop_add_validates_and_find_is_case_insensitive():
+    async def body(db):
+        item_id = await _add(db)
+        assert isinstance(item_id, int)
+        assert await _add(db, name="gold star") == "duplicate"  # names are unique, ignoring case
+        assert (await db.candy_shop_find(G, "GOLD STAR"))["id"] == item_id
+        assert (await db.candy_shop_find(G, f"#{item_id}"))["id"] == item_id  # by number too
+        assert await db.candy_shop_find(2, "Gold Star") is None  # per guild
+        from historian_relay_bot.db import CANDY_SHOP_MAX_ITEMS
+        for n in range(CANDY_SHOP_MAX_ITEMS - 1):
+            assert isinstance(await _add(db, name=f"item{n}"), int)
+        assert await _add(db, name="one too many") == "full"
+
+    run_with_db(body)
+
+
+def test_shop_buy_charges_and_records_inventory():
+    async def body(db):
+        item_id = await _add(db, price=300)
+        status, item = await db.candy_shop_buy(G, 1, item_id)
+        assert status == "ok" and item["name"] == "Gold Star"
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 300
+        # perks (no role) are repeatable and stack in the inventory
+        assert (await db.candy_shop_buy(G, 1, item_id))[0] == "ok"
+        inv = await db.candy_inventory(G, 1)
+        assert [(r["name"], r["quantity"]) for r in inv] == [("Gold Star", 2)]
+        assert (await db.candy_shop_buy(G, 1, item_id))[0] == "ok"
+        assert (await db.candy_shop_buy(G, 1, item_id))[0] == "funds"  # 1000 - 3*300 = 100 left
+        assert (await db.candy_get(G, 1))["candy"] == 100  # a refused purchase costs nothing
+        assert (await db.candy_shop_buy(G, 1, 999))[0] == "missing"
+
+    run_with_db(body)
+
+
+def test_role_items_can_only_be_bought_once():
+    async def body(db):
+        item_id = await _add(db, role_id=555)
+        assert (await db.candy_shop_buy(G, 1, item_id))[0] == "ok"
+        assert (await db.candy_shop_buy(G, 1, item_id))[0] == "owned"
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE - 300
+
+    run_with_db(body)
+
+
+def test_limited_stock_cannot_be_oversold_under_concurrency():
+    async def body(db):
+        item_id = await _add(db, price=10, stock=2)
+        results = await asyncio.gather(*[db.candy_shop_buy(G, u, item_id) for u in range(1, 8)])
+        statuses = sorted(r[0] for r in results)
+        assert statuses.count("ok") == 2 and statuses.count("sold_out") == 5
+        assert (await db.candy_shop_list(G))[0]["stock"] == 0
+        # only the two real buyers were charged
+        charged = sum([(await db.candy_get(G, u))["candy"] < CANDY_STARTING_BALANCE for u in range(1, 8)])
+        assert charged == 2
+
+    run_with_db(body)
+
+
+def test_refund_restores_candy_stock_and_inventory():
+    async def body(db):
+        item_id = await _add(db, price=300, role_id=555, stock=3)
+        assert (await db.candy_shop_buy(G, 1, item_id))[0] == "ok"
+        await db.candy_shop_refund(G, 1, item_id)
+        assert (await db.candy_get(G, 1))["candy"] == CANDY_STARTING_BALANCE
+        assert (await db.candy_shop_list(G))[0]["stock"] == 3
+        assert await db.candy_inventory(G, 1) == []
+        assert (await db.candy_shop_buy(G, 1, item_id))[0] == "ok"  # and they can buy it again
+
+    run_with_db(body)
+
+
+def test_removed_items_vanish_from_shop_but_stay_in_inventories():
+    async def body(db):
+        item_id = await _add(db)
+        await db.candy_shop_buy(G, 1, item_id)
+        assert await db.candy_shop_remove(G, item_id)
+        assert not await db.candy_shop_remove(G, item_id)
+        assert await db.candy_shop_list(G) == []
+        assert (await db.candy_shop_buy(G, 2, item_id))[0] == "missing"
+        inv = await db.candy_inventory(G, 1)
+        assert inv[0]["name"] == "Gold Star" and not inv[0]["active"]
+        assert isinstance(await _add(db), int)  # the name is free to reuse
+
+    run_with_db(body)

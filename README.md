@@ -262,7 +262,22 @@ balance; `/candy help` explains it in Discord):
 | `pay <member> <amount>` | Send candy to someone. |
 | `coinflip <amount>` | 50/50 double or nothing. |
 | `ticket <n>` / `pot` | Lottery tickets at 25 candy each; the pot is the sum of all tickets. |
+| `shop` · `buy <item>` · `inventory [member]` | Spend candy. `buy` autocompletes item names (or use the `#number` from `shop`). Role items grant the role instantly and can be bought once; perks are repeatable and recorded in your inventory. |
+| `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
+
+### The shop
+The shop starts empty; managers stock it from Discord, no redeploy needed:
+
+- `/candy shop_add name:<text> price:<n> [role:<@role>] [stock:<n>] [description:<text>]`
+  - **With a `role`**, buying grants that role automatically (one per person). The bot needs **Manage Roles**,
+    the role must sit *below the bot's highest role*, and it can't be a bot/integration role. For safety, roles
+    with moderation permissions (Administrator, Manage Server/Roles/Channels/Messages/Webhooks, Kick, Ban,
+    Timeout, @everyone mentions) are refused. If Discord rejects the grant, the buyer is refunded automatically.
+  - **Without a `role`**, it's a *perk* (a shout-out, a custom emoji, anything you decide). Buyers get it in their
+    inventory and, if `CANDY_SHOP_LOG_CHANNEL_ID` is set, a "someone needs to hand this out" notice is posted for mods.
+  - `stock` limits total sales; the last unit can never be double-sold. The shop holds up to 25 items.
+- `/candy shop_remove <item>` retires an item; people who already own it keep it.
 
 Plus a **gift drop** posted hourly to a random drop channel: the first person to press the button
 gets 1000–5000 candy.
@@ -274,6 +289,7 @@ Config (env or `CONFIG_JSON`; the channel lists are comma-separated ids):
 - `CANDY_WORK_CHANNEL_IDS` (optional) — a separate allow-list for `/candy work`; empty = same as above.
 - `CANDY_DROP_CHANNEL_IDS` (optional) — channels the gift drops appear in. Empty = no drops.
 - `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops.
+- `CANDY_SHOP_LOG_CHANNEL_ID` (optional) — channel that gets a message for every shop purchase.
 
 Worker pay and gift drops skip the run that would fire at startup, so redeploying never hands out
 free candy. Balances are per server and every spend is a single atomic database update, so

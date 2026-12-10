@@ -69,6 +69,7 @@ def now_ts() -> int:
 # Candy event: every account starts with this balance.
 CANDY_STARTING_BALANCE = 1000
 CANDY_TICKET_PRICE = 25
+CANDY_SHOP_MAX_ITEMS = 25
 
 class Database:
     def __init__(self, path: str):
@@ -2150,6 +2151,132 @@ class Database:
             )
             await self._conn.commit()
             return cur.rowcount or 0
+
+    # ---- shop ----
+
+    async def candy_shop_add(
+        self, guild_id: int, *, name: str, description: str, price: int, role_id: Optional[int], stock: Optional[int]
+    ) -> str | int:
+        """Returns the new item id, or "full" / "duplicate"."""
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT COUNT(*) FROM candy_shop_items WHERE guild_id=? AND active=1", (str(guild_id),)
+            ) as cur:
+                if (await cur.fetchone())[0] >= CANDY_SHOP_MAX_ITEMS:
+                    return "full"
+            try:
+                cur = await self._conn.execute(
+                    """
+                    INSERT INTO candy_shop_items(guild_id, name, description, price, role_id, stock, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (str(guild_id), name, description, price, str(role_id) if role_id else None, stock, now_ts()),
+                )
+            except aiosqlite.IntegrityError:
+                await self._conn.rollback()
+                return "duplicate"
+            await self._conn.commit()
+            return int(cur.lastrowid)
+
+    async def candy_shop_list(self, guild_id: int) -> list[aiosqlite.Row]:
+        return await self.fetchall(
+            "SELECT * FROM candy_shop_items WHERE guild_id=? AND active=1 ORDER BY price ASC, id ASC", (str(guild_id),)
+        )
+
+    async def candy_shop_find(self, guild_id: int, query: str) -> Optional[aiosqlite.Row]:
+        """Look an active item up by exact name (any case), or by id if `query` is a number."""
+        query = query.strip().lstrip("#")
+        row = await self.fetchone(
+            "SELECT * FROM candy_shop_items WHERE guild_id=? AND active=1 AND name = ? COLLATE NOCASE",
+            (str(guild_id), query),
+        )
+        if row is None and query.isdigit():
+            row = await self.fetchone(
+                "SELECT * FROM candy_shop_items WHERE guild_id=? AND active=1 AND id=?", (str(guild_id), int(query))
+            )
+        return row
+
+    async def candy_shop_remove(self, guild_id: int, item_id: int) -> bool:
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_shop_items SET active=0 WHERE guild_id=? AND id=? AND active=1", (str(guild_id), item_id)
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_shop_buy(self, guild_id: int, user_id: int, item_id: int) -> tuple[str, Optional[aiosqlite.Row]]:
+        """Buy one of an item. One transaction: charge, take stock, add to inventory.
+
+        Returns ("ok" | "missing" | "sold_out" | "owned" | "funds", item row).
+        Role items can only be bought once per person.
+        """
+        await self.candy_ensure(guild_id, user_id)
+        g, u = str(guild_id), str(user_id)
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT * FROM candy_shop_items WHERE guild_id=? AND id=? AND active=1", (g, item_id)
+            ) as cur:
+                item = await cur.fetchone()
+            if item is None:
+                return "missing", None
+            if item["stock"] is not None and item["stock"] <= 0:
+                return "sold_out", item
+            if item["role_id"]:
+                async with self._conn.execute(
+                    "SELECT quantity FROM candy_inventory WHERE guild_id=? AND user_id=? AND item_id=? AND quantity > 0",
+                    (g, u, item_id),
+                ) as cur:
+                    if await cur.fetchone():
+                        return "owned", item
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ? WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (item["price"], g, u, item["price"]),
+            )
+            if cur.rowcount == 0:
+                return "funds", item
+            if item["stock"] is not None:
+                await self._conn.execute("UPDATE candy_shop_items SET stock = stock - 1 WHERE id=?", (item_id,))
+            await self._conn.execute(
+                """
+                INSERT INTO candy_inventory(guild_id, user_id, item_id, quantity) VALUES (?, ?, ?, 1)
+                ON CONFLICT(guild_id, user_id, item_id) DO UPDATE SET quantity = quantity + 1
+                """,
+                (g, u, item_id),
+            )
+            await self._conn.commit()
+            return "ok", item
+
+    async def candy_shop_refund(self, guild_id: int, user_id: int, item_id: int) -> None:
+        """Undo one purchase (used when granting the role fails after the charge)."""
+        g, u = str(guild_id), str(user_id)
+        async with self._lock:
+            async with self._conn.execute("SELECT price, stock FROM candy_shop_items WHERE id=?", (item_id,)) as cur:
+                item = await cur.fetchone()
+            if item is None:
+                return
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?", (item["price"], g, u)
+            )
+            await self._conn.execute(
+                "UPDATE candy_inventory SET quantity = quantity - 1 WHERE guild_id=? AND user_id=? AND item_id=?",
+                (g, u, item_id),
+            )
+            await self._conn.execute(
+                "DELETE FROM candy_inventory WHERE guild_id=? AND user_id=? AND item_id=? AND quantity <= 0", (g, u, item_id)
+            )
+            if item["stock"] is not None:
+                await self._conn.execute("UPDATE candy_shop_items SET stock = stock + 1 WHERE id=?", (item_id,))
+            await self._conn.commit()
+
+    async def candy_inventory(self, guild_id: int, user_id: int) -> list[aiosqlite.Row]:
+        return await self.fetchall(
+            """
+            SELECT i.quantity, s.name, s.description, s.role_id, s.active
+            FROM candy_inventory i JOIN candy_shop_items s ON s.id = i.item_id
+            WHERE i.guild_id=? AND i.user_id=? AND i.quantity > 0 ORDER BY s.name COLLATE NOCASE
+            """,
+            (str(guild_id), str(user_id)),
+        )
 
     # ---- leaderboard ----
 

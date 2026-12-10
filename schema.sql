@@ -349,3 +349,28 @@ CREATE TABLE IF NOT EXISTS candy_lottery_tickets (
   tickets INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (guild_id, user_id)
 );
+
+-- Candy shop: items are added by server managers at runtime. role_id set = buying grants that role;
+-- otherwise it's a "perk" recorded in the buyer's inventory. stock NULL = unlimited.
+-- Removing an item is a soft delete (active=0) so existing inventories keep their names.
+CREATE TABLE IF NOT EXISTS candy_shop_items (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  guild_id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  price INTEGER NOT NULL,
+  role_id TEXT,
+  stock INTEGER,
+  active INTEGER NOT NULL DEFAULT 1,
+  created_at INTEGER NOT NULL
+);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_candy_shop_name ON candy_shop_items(guild_id, name COLLATE NOCASE) WHERE active=1;
+
+CREATE TABLE IF NOT EXISTS candy_inventory (
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  item_id INTEGER NOT NULL,
+  quantity INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (guild_id, user_id, item_id)
+);

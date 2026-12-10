@@ -6,9 +6,10 @@ import random
 from typing import Optional
 
 import discord
+from discord import app_commands
 from discord.ext import commands, tasks
 
-from historian_relay_bot.db import CANDY_STARTING_BALANCE, CANDY_TICKET_PRICE, now_ts
+from historian_relay_bot.db import CANDY_SHOP_MAX_ITEMS, CANDY_STARTING_BALANCE, CANDY_TICKET_PRICE, now_ts
 
 log = logging.getLogger("historian_relay.candy")
 
@@ -33,6 +34,12 @@ _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 # Render <@id> mentions as names without pinging anyone.
 _SAFE_MENTIONS = discord.AllowedMentions.none()
 MAX_AMOUNT = 1_000_000_000
+
+# A shop must never be able to hand out moderation power, even if a manager picks such a role by mistake.
+_DANGEROUS_PERMS = (
+    "administrator", "manage_guild", "manage_roles", "manage_channels", "manage_messages", "manage_webhooks",
+    "kick_members", "ban_members", "moderate_members", "mention_everyone",
+)
 
 _RED = discord.Colour.red()
 _GREEN = discord.Colour.green()
@@ -232,6 +239,8 @@ class CandyCog(commands.Cog):
             f"`buy_worker` — {WORKER_COST} candy each (max {MAX_WORKERS}); each earns your multiplier in candy per hour\n"
             f"`upgrade` — +1 multiplier (max {MAX_MULTIPLIER}), costs {UPGRADE_BASE_COST} + {UPGRADE_STEP_COST} x current multiplier\n"
             "Watch for hourly gift drops and press the button first!\n\n"
+            "**Spend**\n"
+            "`shop` — browse roles and perks; `buy <item>` to purchase; `inventory` shows what you own\n\n"
             "**Gamble**\n"
             "`coinflip <amount>` — 50/50 double or nothing\n"
             f"`ticket <n>` — lottery tickets, {CANDY_TICKET_PRICE} candy each. `pot` shows the pot.\n\n"
@@ -437,7 +446,211 @@ class CandyCog(commands.Cog):
         else:
             await self._reply(ctx, "Insufficient funds.", _RED)
 
+    # ---- shop ----
+
+    async def _item_autocomplete(self, interaction: discord.Interaction, current: str):
+        if interaction.guild_id is None:
+            return []
+        items = await self.bot.db.candy_shop_list(interaction.guild_id)
+        current = current.lower()
+        return [
+            app_commands.Choice(name=f"{i['name']} — {i['price']:,} candy"[:100], value=i["name"])
+            for i in items
+            if current in i["name"].lower()
+        ][:25]
+
+    @staticmethod
+    def _item_line(item) -> str:
+        bits = [f"**{item['price']:,}** 🍬"]
+        if item["stock"] is not None:
+            bits.append("SOLD OUT" if item["stock"] <= 0 else f"{item['stock']} left")
+        if item["role_id"]:
+            bits.append(f"grants <@&{item['role_id']}>")
+        text = f"**#{item['id']} · {item['name']}** — " + " · ".join(bits)
+        if item["description"]:
+            text += f"\n{item['description']}"
+        return text
+
+    @candy.command(name="shop", description="Browse the candy shop.")
+    async def shop(self, ctx: commands.Context):
+        if not await self._gate(ctx):
+            return
+        items = await self.bot.db.candy_shop_list(ctx.guild.id)
+        if not items:
+            tip = " Add items with `/candy shop_add`." if self._is_admin(ctx) else ""
+            await ctx.send("The shop is empty right now. Check back soon!" + tip, ephemeral=True)
+            return
+        row = await self.bot.db.candy_get(ctx.guild.id, ctx.author.id)
+        embed = discord.Embed(
+            title="🛍️ Candy Shop",
+            description="\n\n".join(self._item_line(i) for i in items),
+            colour=_BLUE,
+        )
+        embed.set_footer(text=f"You have {row['candy']:,} candy • Buy with /candy buy <item>")
+        await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
+
+    @candy.command(name="buy", description="Buy something from the candy shop.")
+    @app_commands.describe(item="The item's name (or its # number from /candy shop)")
+    async def buy(self, ctx: commands.Context, *, item: str):
+        if not await self._gate(ctx):
+            return
+        db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
+        found = await db.candy_shop_find(g, item)
+        if found is None:
+            await self._reply(ctx, f"There's no item called \"{item[:60]}\" in the shop. Try /candy shop.", _RED)
+            return
+
+        role = ctx.guild.get_role(int(found["role_id"])) if found["role_id"] else None
+        if found["role_id"]:
+            if role is None:
+                await self._reply(ctx, "That item's role no longer exists. Ask a server manager to fix the shop.", _RED)
+                return
+            if role in getattr(ctx.author, "roles", []):
+                await self._reply(ctx, f"You already have the {role.name} role!", _RED)
+                return
+
+        status, _ = await db.candy_shop_buy(g, u, int(found["id"]))
+        if status != "ok":
+            msg = {
+                "missing": "That item was just removed from the shop.",
+                "sold_out": f"{found['name']} is sold out!",
+                "owned": f"You already own {found['name']}!",
+                "funds": f"Insufficient funds. {found['name']} costs {found['price']:,} candy.",
+            }[status]
+            await self._reply(ctx, msg, _RED)
+            return
+
+        if role is not None:
+            try:
+                await ctx.author.add_roles(role, reason=f"Candy shop: {found['name']}")
+            except (discord.Forbidden, discord.HTTPException):
+                await db.candy_shop_refund(g, u, int(found["id"]))
+                log.warning("Candy shop could not grant role %s; purchase refunded", role.id, exc_info=True)
+                await self._reply(
+                    ctx, "I couldn't give you that role (I'm probably missing permissions), so you were refunded.", _RED
+                )
+                return
+
+        outcome = f"You bought {found['name']}!" + (f" You now have the {role.name} role." if role else "")
+        await self._reply(ctx, outcome, _GREEN)
+        await self._log_purchase(ctx, found, role)
+
+    @buy.autocomplete("item")
+    async def _buy_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._item_autocomplete(interaction, current)
+
+    async def _log_purchase(self, ctx: commands.Context, item, role) -> None:
+        channel_id = self.bot.cfg.CANDY_SHOP_LOG_CHANNEL_ID
+        channel = self.bot.get_channel(channel_id) if channel_id else None
+        if channel is None:
+            return
+        todo = "Role granted automatically." if role else "**Perk — someone needs to hand this out.**"
+        embed = discord.Embed(
+            title="🛍️ Shop purchase",
+            description=f"{ctx.author.mention} bought **{item['name']}** for {item['price']:,} candy.\n{todo}",
+            colour=_GREEN,
+        )
+        try:
+            await channel.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
+        except discord.HTTPException:
+            log.warning("Could not post shop purchase to the log channel", exc_info=True)
+
+    @candy.command(name="inventory", description="See what you've bought from the shop.")
+    async def inventory(self, ctx: commands.Context, member: Optional[discord.Member] = None):
+        if not await self._gate(ctx):
+            return
+        target = member or ctx.author
+        rows = await self.bot.db.candy_inventory(ctx.guild.id, target.id)
+        who = "You haven't" if target.id == ctx.author.id else f"{target.display_name} hasn't"
+        if not rows:
+            await ctx.send(f"{who} bought anything yet. Browse the `/candy shop`!", ephemeral=True)
+            return
+        lines = []
+        for r in rows:
+            qty = f" ×{r['quantity']}" if r["quantity"] > 1 else ""
+            note = " *(no longer sold)*" if not r["active"] else ""
+            lines.append(f"• **{r['name']}**{qty}{note}")
+        embed = discord.Embed(title=f"🎒 {target.display_name}'s inventory", description="\n".join(lines), colour=_BLUE)
+        await ctx.send(embed=embed)
+
     # ---- admin ----
+
+    @candy.command(name="shop_add", description="(Server managers) Add an item to the shop.")
+    @app_commands.describe(
+        name="Item name (max 40 characters)",
+        price="Cost in candy",
+        role="Optional: buying grants this role. Leave empty for a perk you hand out yourself.",
+        stock="Optional: how many can be sold in total (default: unlimited)",
+        description="Optional: what the item is",
+    )
+    async def shop_add(
+        self,
+        ctx: commands.Context,
+        name: str,
+        price: commands.Range[int, 1, MAX_AMOUNT],
+        role: Optional[discord.Role] = None,
+        stock: commands.Range[int, 1, 100_000] = None,
+        *,
+        description: str = "",
+    ):
+        if not await self._admin_only(ctx):
+            return
+        name, description = name.strip(), description.strip()
+        if not name or len(name) > 40:
+            await ctx.send("Item names must be 1-40 characters.", ephemeral=True)
+            return
+        if len(description) > 150:
+            await ctx.send("Descriptions can be at most 150 characters.", ephemeral=True)
+            return
+        if role is not None:
+            problem = self._role_problem(ctx.guild, role)
+            if problem:
+                await ctx.send(problem, ephemeral=True)
+                return
+        result = await self.bot.db.candy_shop_add(
+            ctx.guild.id, name=name, description=description, price=price,
+            role_id=role.id if role else None, stock=stock,
+        )
+        if result == "full":
+            await ctx.send(f"The shop is full ({CANDY_SHOP_MAX_ITEMS} items). Remove one first.", ephemeral=True)
+        elif result == "duplicate":
+            await ctx.send(f"There's already an item called \"{name}\".", ephemeral=True)
+        else:
+            kind = f"grants {role.mention}" if role else "a perk (you hand it out)"
+            await ctx.send(
+                f"Added **{name}** (#{result}) for {price:,} candy — {kind}.", allowed_mentions=_SAFE_MENTIONS
+            )
+
+    @staticmethod
+    def _role_problem(guild: discord.Guild, role: discord.Role) -> Optional[str]:
+        """Why this role can't be sold (None if it's fine)."""
+        if role.is_default() or role.managed:
+            return "That role can't be assigned (it's @everyone or managed by an integration/bot)."
+        me = guild.me
+        if not me.guild_permissions.manage_roles:
+            return "I need the **Manage Roles** permission to sell roles."
+        if role >= me.top_role:
+            return f"I can only hand out roles below my own highest role ({me.top_role.name}). Move my role above it."
+        risky = [p for p in _DANGEROUS_PERMS if getattr(role.permissions, p)]
+        if risky:
+            return f"For safety I won't sell a role with moderation permissions ({', '.join(risky)})."
+        return None
+
+    @candy.command(name="shop_remove", description="(Server managers) Remove an item from the shop.")
+    @app_commands.describe(item="The item's name (or # number)")
+    async def shop_remove(self, ctx: commands.Context, *, item: str):
+        if not await self._admin_only(ctx):
+            return
+        found = await self.bot.db.candy_shop_find(ctx.guild.id, item)
+        if found is None:
+            await ctx.send("No such item in the shop.", ephemeral=True)
+            return
+        await self.bot.db.candy_shop_remove(ctx.guild.id, int(found["id"]))
+        await ctx.send(f"Removed **{found['name']}** from the shop. Existing owners keep it.")
+
+    @shop_remove.autocomplete("item")
+    async def _shop_remove_autocomplete(self, interaction: discord.Interaction, current: str):
+        return await self._item_autocomplete(interaction, current)
 
     @candy.command(name="draw", description="(Server managers) Draw the lottery and pay out the pot.")
     async def draw(self, ctx: commands.Context):
