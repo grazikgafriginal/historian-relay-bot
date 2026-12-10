@@ -484,3 +484,14 @@ def test_upgrade_price_curve_stays_gentle():
         assert row["multiplier"] == MAX_MULTIPLIER and before - row["candy"] == sum(prices)
 
     run_with_db(body)
+
+
+def test_work_payout_range():
+    from historian_relay_bot.cogs.candy import DAILY_RANGE, WORK_COOLDOWN_S, WORK_RANGE
+
+    lo, hi = WORK_RANGE
+    assert 0 < lo < hi
+    assert (lo + hi) / 2 == 90  # ~20% above the old 50-100 (avg 75)
+    # work stays a supplement to /daily rather than overshadowing it: a few shifts ~ one daily, not several
+    daily_avg = sum(DAILY_RANGE) / 2
+    assert 8 <= daily_avg / ((lo + hi) / 2) <= 14 and WORK_COOLDOWN_S == 300

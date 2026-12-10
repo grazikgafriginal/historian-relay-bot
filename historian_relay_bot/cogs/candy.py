@@ -23,7 +23,7 @@ log = logging.getLogger("historian_relay.candy")
 
 # --- Economy tuning (ported from the original candy event; see README) ---
 WORK_COOLDOWN_S = 5 * 60
-WORK_RANGE = (50, 100)  # x multiplier
+WORK_RANGE = (60, 120)  # x multiplier (avg 90; was 50-100, avg 75)
 RARE_GEM_ODDS = 101  # 1-in-101 chance of a rare gem on /candy work
 DAILY_COOLDOWN_S = 20 * 3600
 DAILY_RANGE = (500, 1500)  # x multiplier
