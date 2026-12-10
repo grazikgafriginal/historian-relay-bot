@@ -560,13 +560,13 @@ def test_losing_a_coinflip_still_settles_goals(monkeypatch):
     run_with_db(body)
 
 
-def test_coinflip_is_exactly_fair_so_the_jackpot_cannot_be_farmed():
+def test_coinflip_favours_the_player_by_four_percent_on_purpose():
     from historian_relay_bot.cogs.candy import COINFLIP_WIN_CHANCE, JACKPOT_MULT, JACKPOT_ODDS
 
     p, j = COINFLIP_WIN_CHANCE, 1 / JACKPOT_ODDS
     expected_gain = p * ((1 - j) * 1 + j * JACKPOT_MULT) - (1 - p)  # per candy wagered
-    assert abs(expected_gain) < 1e-12  # exactly zero: no profit, no house edge
-    assert 0.48 < p < 0.5  # and it still feels like a coin flip
+    assert abs(expected_gain - 0.04) < 1e-9  # the mirror image of the fair 49.02%: players gain 4% of every bet on average
+    assert abs(p - 0.5098) < 1e-4  # win 50.98%, lose 49.02%
     assert JACKPOT_MULT > 1 and JACKPOT_ODDS >= 10  # a jackpot is rare and actually bigger than a normal win
 
 
@@ -585,7 +585,7 @@ def test_flip_coin_matches_its_odds_empirically():
         net += (JACKPOT_MULT if jackpot else 1) if won else -1
     assert abs(wins / n - COINFLIP_WIN_CHANCE) < 0.005
     assert abs(jackpots / wins - 1 / JACKPOT_ODDS) < 0.003  # ~1 in 50 wins
-    assert abs(net / n) < 0.012  # per-candy profit is noise around zero (std error ~0.0016)
+    assert abs(net / n - 0.04) < 0.012  # per-candy profit is about +4% (std error ~0.0016)
 
 
 def test_jackpot_pays_triple_and_a_plain_win_pays_double_the_stake(monkeypatch):

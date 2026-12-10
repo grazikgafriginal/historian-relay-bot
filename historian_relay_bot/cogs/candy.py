@@ -88,14 +88,14 @@ def _section(embed: discord.Embed, heading: str, body: str) -> None:
 _SAFE_MENTIONS = discord.AllowedMentions.none()
 MAX_AMOUNT = 1_000_000_000
 
-# Coinflip. 1 in JACKPOT_ODDS *wins* is a jackpot that pays JACKPOT_MULT x the bet instead of 1x. The jackpot has to be
-# paid for: with a flat 50% win chance it would make every flip profitable (+2%), and with no cooldown that is a money
-# machine. So the base win chance is set so the expected value is exactly zero:
-#     p * (1 + (JACKPOT_MULT - 1) / JACKPOT_ODDS) = 1 - p   =>   p = 1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)
-# For 1-in-50 / triple that is a 49.02% win chance. Players get a fair game with a lottery-ticket thrill on top.
+# Coinflip. 1 in JACKPOT_ODDS *wins* is a jackpot that pays JACKPOT_MULT x the bet instead of 1x.
+# The win chance is set on purpose to FAVOUR THE PLAYER. The exactly fair chance would be
+#     p * (1 + (JACKPOT_MULT - 1) / JACKPOT_ODDS) = 1 - p   =>   p = 1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)  (49.02%)
+# and we use its mirror image, 1 - p = 50.98%, which gives players an expected +4% of every bet. There is no cooldown, so
+# anyone can grind candy this way: watch /candystats and set this back to the fair 49.02% (drop the "1 -") if the economy inflates.
 JACKPOT_ODDS = 50
 JACKPOT_MULT = 3
-COINFLIP_WIN_CHANCE = 1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)
+COINFLIP_WIN_CHANCE = 1 - 1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)
 
 
 # Daily lucky bonus: each UTC day, the first LUCKY_POOL_PER_MULT x (your multiplier) candy you wager on coinflips is
