@@ -212,9 +212,19 @@ class BotConfig:
     ERA_THREAD_IDS: Dict[str, int] = field(default_factory=dict)
 
     # --------------------
-    # Anniversary features: /anniversary card, /timecapsule, /founder tenure check
+    # Anniversary features: /anniversary, /cake, /timecapsule, /tenure, /oldtimers
     # --------------------
     TIME_CAPSULE_CHANNEL_ID: Optional[int] = None  # unset = feature inert
+
+    # --------------------
+    # Candy event (/candy ...): a seasonal candy economy. Off unless CANDY_ENABLED=true.
+    # Channel lists are comma-separated ids; an empty list means "no restriction".
+    # --------------------
+    CANDY_ENABLED: bool = False
+    CANDY_COMMAND_CHANNEL_IDS: List[int] = field(default_factory=list)  # where /candy commands work (empty = anywhere)
+    CANDY_WORK_CHANNEL_IDS: List[int] = field(default_factory=list)  # where /candy work works (empty = same as commands)
+    CANDY_DROP_CHANNEL_IDS: List[int] = field(default_factory=list)  # where gift drops appear (empty = no drops)
+    CANDY_DROP_INTERVAL_MINUTES: int = 60
 
 
 def load_config() -> BotConfig:
@@ -316,4 +326,10 @@ def load_config() -> BotConfig:
         ERA_THREAD_IDS=era_thread_ids,
 
         TIME_CAPSULE_CHANNEL_ID=_get_optional_int("TIME_CAPSULE_CHANNEL_ID") or (int(data["TIME_CAPSULE_CHANNEL_ID"]) if data.get("TIME_CAPSULE_CHANNEL_ID") else None),
+
+        CANDY_ENABLED=_get_bool("CANDY_ENABLED", bool(data.get("CANDY_ENABLED", False))),
+        CANDY_COMMAND_CHANNEL_IDS=_get_csv_ints("CANDY_COMMAND_CHANNEL_IDS", [int(x) for x in data.get("CANDY_COMMAND_CHANNEL_IDS", [])]),
+        CANDY_WORK_CHANNEL_IDS=_get_csv_ints("CANDY_WORK_CHANNEL_IDS", [int(x) for x in data.get("CANDY_WORK_CHANNEL_IDS", [])]),
+        CANDY_DROP_CHANNEL_IDS=_get_csv_ints("CANDY_DROP_CHANNEL_IDS", [int(x) for x in data.get("CANDY_DROP_CHANNEL_IDS", [])]),
+        CANDY_DROP_INTERVAL_MINUTES=max(1, _get_int("CANDY_DROP_INTERVAL_MINUTES", int(data.get("CANDY_DROP_INTERVAL_MINUTES", 60)))),
     )

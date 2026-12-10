@@ -316,3 +316,36 @@ CREATE TABLE IF NOT EXISTS time_capsule_entries (
 );
 
 CREATE INDEX IF NOT EXISTS idx_time_capsule_due ON time_capsule_entries(guild_id, revealed, unlock_at);
+
+-- -------------------------
+-- Candy event (/candy ...)
+-- -------------------------
+
+CREATE TABLE IF NOT EXISTS candy_users (
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+
+  candy INTEGER NOT NULL DEFAULT 1000,
+  multiplier INTEGER NOT NULL DEFAULT 1,
+  worker_count INTEGER NOT NULL DEFAULT 0,
+
+  stealing_attempts INTEGER NOT NULL DEFAULT 0,
+  stolen_from INTEGER NOT NULL DEFAULT 0,
+  gifts_claimed INTEGER NOT NULL DEFAULT 0,
+  work_count INTEGER NOT NULL DEFAULT 0,
+  gambling_count INTEGER NOT NULL DEFAULT 0,
+
+  shield_until INTEGER NOT NULL DEFAULT 0,
+  last_work_ts INTEGER,
+  last_daily_ts INTEGER,
+
+  PRIMARY KEY (guild_id, user_id)
+);
+
+-- The lottery pot is derived from tickets (TICKET_PRICE candy each), so there is no separate pot row.
+CREATE TABLE IF NOT EXISTS candy_lottery_tickets (
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  tickets INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (guild_id, user_id)
+);

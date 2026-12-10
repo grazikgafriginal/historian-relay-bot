@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import random
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,6 +65,10 @@ class SourceSubmissionRow:
 
 def now_ts() -> int:
     return int(time.time())
+
+# Candy event: every account starts with this balance.
+CANDY_STARTING_BALANCE = 1000
+CANDY_TICKET_PRICE = 25
 
 class Database:
     def __init__(self, path: str):
@@ -1986,3 +1991,218 @@ class Database:
             (str(guild_id), str(user_id)),
         )
         return int(row[0]) if row else 0
+
+    # --------------------------
+    # Candy event (/candy ...)
+    #
+    # Every balance change is a single conditional UPDATE (or one locked transaction),
+    # so concurrent commands can never overspend or push a balance negative.
+    # --------------------------
+
+    async def candy_ensure(self, guild_id: int, user_id: int) -> None:
+        async with self._lock:
+            await self._conn.execute(
+                "INSERT OR IGNORE INTO candy_users(guild_id, user_id, candy) VALUES (?, ?, ?)",
+                (str(guild_id), str(user_id), CANDY_STARTING_BALANCE),
+            )
+            await self._conn.commit()
+
+    async def candy_get(self, guild_id: int, user_id: int, *, create: bool = True) -> Optional[aiosqlite.Row]:
+        """The user's account row. With create=False, None means "no account yet"."""
+        if create:
+            await self.candy_ensure(guild_id, user_id)
+        return await self.fetchone(
+            "SELECT * FROM candy_users WHERE guild_id=? AND user_id=?",
+            (str(guild_id), str(user_id)),
+        )
+
+    async def candy_update(
+        self,
+        guild_id: int,
+        user_id: int,
+        *,
+        candy: int = 0,
+        gifts: int = 0,
+        work_count: int = 0,
+        gambling_count: int = 0,
+        stolen_from: int = 0,
+        stealing_attempts: int = 0,
+        require_candy: int = 0,
+    ) -> bool:
+        """Add the given deltas to an account. False (and no change) if the balance is below require_candy."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                """
+                UPDATE candy_users
+                SET candy = candy + ?, gifts_claimed = gifts_claimed + ?, work_count = work_count + ?,
+                    gambling_count = gambling_count + ?, stolen_from = stolen_from + ?,
+                    stealing_attempts = stealing_attempts + ?
+                WHERE guild_id=? AND user_id=? AND candy >= ?
+                """,
+                (candy, gifts, work_count, gambling_count, stolen_from, stealing_attempts,
+                 str(guild_id), str(user_id), int(require_candy)),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_transfer(self, guild_id: int, from_user: int, to_user: int, amount: int) -> bool:
+        """Move candy between accounts atomically. False if the sender can't cover it."""
+        await self.candy_ensure(guild_id, from_user)
+        await self.candy_ensure(guild_id, to_user)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ? WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (amount, str(guild_id), str(from_user), amount),
+            )
+            if cur.rowcount == 0:
+                await self._conn.rollback()
+                return False
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?",
+                (amount, str(guild_id), str(to_user)),
+            )
+            await self._conn.commit()
+            return True
+
+    async def candy_claim_cooldown(self, guild_id: int, user_id: int, column: str, now: int, cooldown: int) -> bool:
+        """Start a cooldown if it has elapsed. False if the user is still on cooldown."""
+        if column not in ("last_work_ts", "last_daily_ts"):
+            raise ValueError(column)
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                f"UPDATE candy_users SET {column}=? WHERE guild_id=? AND user_id=? AND ({column} IS NULL OR {column} <= ?)",
+                (now, str(guild_id), str(user_id), now - cooldown),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_upgrade(self, guild_id: int, user_id: int, *, base_cost: int, step_cost: int, max_multiplier: int) -> bool:
+        """+1 multiplier for base_cost + step_cost * current multiplier."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                """
+                UPDATE candy_users
+                SET candy = candy - (? + ? * multiplier), multiplier = multiplier + 1
+                WHERE guild_id=? AND user_id=? AND multiplier < ? AND candy >= (? + ? * multiplier)
+                """,
+                (base_cost, step_cost, str(guild_id), str(user_id), max_multiplier, base_cost, step_cost),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_buy_workers(self, guild_id: int, user_id: int, *, number: int, unit_cost: int, max_workers: int) -> bool:
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                """
+                UPDATE candy_users SET candy = candy - ?, worker_count = worker_count + ?
+                WHERE guild_id=? AND user_id=? AND candy >= ? AND worker_count + ? <= ?
+                """,
+                (number * unit_cost, number, str(guild_id), str(user_id), number * unit_cost, number, max_workers),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_buy_shield(self, guild_id: int, user_id: int, *, hours: int, now: int, cost_per_worker_hour: int) -> bool:
+        """Shield for `hours` (stacking on any active shield). Costs hours * (workers + 1) * cost_per_worker_hour."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                """
+                UPDATE candy_users
+                SET candy = candy - (? * (worker_count + 1) * ?),
+                    shield_until = MAX(shield_until, ?) + ? * 3600
+                WHERE guild_id=? AND user_id=? AND candy >= (? * (worker_count + 1) * ?)
+                """,
+                (hours, cost_per_worker_hour, now, hours, str(guild_id), str(user_id), hours, cost_per_worker_hour),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_clear_stealing_attempts(self, guild_id: int, user_id: int, *, cost: int) -> bool:
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ?, stealing_attempts = 0 WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (cost, str(guild_id), str(user_id), cost),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_pay_workers(self) -> int:
+        """Hourly payout: each worker earns the owner's multiplier in candy. Returns accounts paid."""
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + worker_count * multiplier WHERE worker_count > 0"
+            )
+            await self._conn.commit()
+            return cur.rowcount or 0
+
+    async def candy_reset_all(self, guild_id: int) -> int:
+        """Reset every balance to STARTING_BALANCE * multiplier."""
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = ? * multiplier WHERE guild_id=?",
+                (CANDY_STARTING_BALANCE, str(guild_id)),
+            )
+            await self._conn.commit()
+            return cur.rowcount or 0
+
+    # ---- lottery ----
+
+    async def candy_lottery_buy(self, guild_id: int, user_id: int, tickets: int) -> bool:
+        cost = tickets * CANDY_TICKET_PRICE
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ? WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (cost, str(guild_id), str(user_id), cost),
+            )
+            if cur.rowcount == 0:
+                await self._conn.rollback()
+                return False
+            await self._conn.execute(
+                """
+                INSERT INTO candy_lottery_tickets(guild_id, user_id, tickets) VALUES (?, ?, ?)
+                ON CONFLICT(guild_id, user_id) DO UPDATE SET tickets = tickets + excluded.tickets
+                """,
+                (str(guild_id), str(user_id), tickets),
+            )
+            await self._conn.commit()
+            return True
+
+    async def candy_lottery_tickets(self, guild_id: int, user_id: Optional[int] = None) -> int:
+        """Total tickets in the guild's pot, or one user's tickets."""
+        if user_id is None:
+            row = await self.fetchone(
+                "SELECT COALESCE(SUM(tickets), 0) FROM candy_lottery_tickets WHERE guild_id=?", (str(guild_id),)
+            )
+        else:
+            row = await self.fetchone(
+                "SELECT COALESCE(SUM(tickets), 0) FROM candy_lottery_tickets WHERE guild_id=? AND user_id=?",
+                (str(guild_id), str(user_id)),
+            )
+        return int(row[0]) if row else 0
+
+    async def candy_lottery_draw(self, guild_id: int) -> Optional[tuple[int, int]]:
+        """Pick a winner weighted by tickets, pay out the pot, clear the tickets. None if nobody entered."""
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT user_id, tickets FROM candy_lottery_tickets WHERE guild_id=? AND tickets > 0",
+                (str(guild_id),),
+            ) as cur:
+                rows = await cur.fetchall()
+            if not rows:
+                return None
+            pot = sum(int(r["tickets"]) for r in rows) * CANDY_TICKET_PRICE
+            winner = int(random.choices([r["user_id"] for r in rows], weights=[int(r["tickets"]) for r in rows])[0])
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?",
+                (pot, str(guild_id), str(winner)),
+            )
+            await self._conn.execute("DELETE FROM candy_lottery_tickets WHERE guild_id=?", (str(guild_id),))
+            await self._conn.commit()
+            return winner, pot

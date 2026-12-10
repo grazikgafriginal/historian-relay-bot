@@ -241,3 +241,39 @@ Standalone, GuessYear-independent features:
 
 Config (env or `CONFIG_JSON`):
 - `TIME_CAPSULE_CHANNEL_ID` (optional) — channel revealed capsules get posted to.
+
+## Candy event (`/candy`)
+A seasonal candy economy, ported from the HOE-bot Christmas event. **Off unless `CANDY_ENABLED=true`**
+(turn it back off when the season ends — balances stay in the database). Everything lives under one
+group, usable as `/candy <command>` or `!candy <command>` (bare `!candy` / `/candy balance` shows a
+balance; `/candy help` explains it in Discord):
+
+| Command | What it does |
+| --- | --- |
+| `balance [member]` | Balance card: candy, multiplier, workers, gifts claimed, times robbed, shield. New accounts start with 1000 candy. |
+| `work` | Every 5 min: 50–100 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
+| `daily` | Every 20h: 500–1500 × multiplier candy. |
+| `buy_worker <n>` | 100 candy each, max 100. Each worker earns your multiplier in candy every hour. |
+| `upgrade` | +1 multiplier (max 10) for 1000 + 2000 × current multiplier. |
+| `steal <member> <amount>` | Success chance is a logistic curve centred on 1/5 of the victim's balance (a fifth = coin flip, much more ≈ hopeless), minus 1% per earlier attempt. Fail and you pay a 300 candy fine to the victim. |
+| `shield <hours>` | Blocks stealing; costs (workers + 1) × 5 candy per hour and stacks with an active shield. |
+| `pardon` | Clears your stealing-attempt penalty for 1000 candy. |
+| `pay <member> <amount>` | Send candy to someone. |
+| `coinflip <amount>` | 50/50 double or nothing. |
+| `ticket <n>` / `pot` | Lottery tickets at 25 candy each; the pot is the sum of all tickets. |
+| `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
+
+Plus a **gift drop** posted hourly to a random drop channel: the first person to press the button
+gets 1000–5000 candy.
+
+Config (env or `CONFIG_JSON`; the channel lists are comma-separated ids):
+- `CANDY_ENABLED` — `true` to load the feature (default off).
+- `CANDY_COMMAND_CHANNEL_IDS` (optional) — only allow `/candy` commands in these channels (threads
+  inherit their parent). Empty = anywhere. Server managers are never restricted.
+- `CANDY_WORK_CHANNEL_IDS` (optional) — a separate allow-list for `/candy work`; empty = same as above.
+- `CANDY_DROP_CHANNEL_IDS` (optional) — channels the gift drops appear in. Empty = no drops.
+- `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops.
+
+Worker pay and gift drops skip the run that would fire at startup, so redeploying never hands out
+free candy. Balances are per server and every spend is a single atomic database update, so
+simultaneous commands can't overspend or push anyone negative.
