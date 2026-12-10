@@ -410,3 +410,19 @@ CREATE TABLE IF NOT EXISTS candy_rps_escrow (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (match_id, user_id, kind)
 );
+
+-- Audit trail of rock-paper-scissors matches that were played to a result. It feeds the moderator log's
+-- "same two players again" flag, and gives moderators something to look back at.
+CREATE TABLE IF NOT EXISTS candy_rps_matches (
+  match_id TEXT PRIMARY KEY,
+  guild_id TEXT NOT NULL,
+  winner_id TEXT NOT NULL,
+  loser_id TEXT NOT NULL,
+  stake INTEGER NOT NULL,
+  spectator_total INTEGER NOT NULL DEFAULT 0,  -- all spectator bets placed on the match
+  fee INTEGER NOT NULL DEFAULT 0,
+  outcome TEXT NOT NULL,                        -- 'win' or 'forfeit'
+  finished_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_candy_rps_matches_pair ON candy_rps_matches(guild_id, finished_at);

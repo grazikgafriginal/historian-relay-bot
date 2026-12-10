@@ -2575,7 +2575,7 @@ class Database:
         return await self._rps_refund_where("1=1", ())
 
     async def candy_rps_settle(
-        self, match_id: str, winner_id: int, loser_id: int, *, fee_pct: int, performance_pct: int
+        self, match_id: str, winner_id: int, loser_id: int, *, fee_pct: int, performance_pct: int, outcome: str = "win"
     ):
         """Pay out a finished duel from escrow in one transaction and record both players' results.
 
@@ -2609,8 +2609,23 @@ class Database:
                 (stake, guild, l),
             )
             await self._conn.execute("DELETE FROM candy_rps_escrow WHERE match_id=?", (match_id,))
+            await self._conn.execute(
+                "INSERT INTO candy_rps_matches(match_id, guild_id, winner_id, loser_id, stake, spectator_total, fee, outcome, finished_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (match_id, guild, w, l, stake, sum(b.amount for b in bets), result.fee, outcome, now_ts()),
+            )
             await self._conn.commit()
             return result
+
+    async def candy_rps_pair_count(self, guild_id: int, user_a: int, user_b: int, since: int) -> int:
+        """Matches between these two players (either way round) finished at or after `since`."""
+        a, b = str(user_a), str(user_b)
+        row = await self.fetchone(
+            "SELECT COUNT(*) FROM candy_rps_matches WHERE guild_id=? AND finished_at >= ? "
+            "AND ((winner_id=? AND loser_id=?) OR (winner_id=? AND loser_id=?))",
+            (str(guild_id), int(since), a, b, b, a),
+        )
+        return int(row[0]) if row else 0
 
     # ---- lottery ----
 

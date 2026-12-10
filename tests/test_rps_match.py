@@ -363,3 +363,148 @@ def test_a_settled_result_is_never_overwritten_by_a_late_cancellation():
         assert await bal(db, 1) == START + 90
 
     scenario(body)
+
+
+# ---------------------------------------------------------------- moderator log
+
+
+class LogChannel:
+    def __init__(self, fail=False):
+        self.embeds, self.fail = [], fail
+
+    async def send(self, **kw):
+        if self.fail:
+            import discord
+            raise discord.HTTPException(types.SimpleNamespace(status=500, reason="boom"), "boom")
+        self.embeds.append(kw["embed"])
+
+
+def logged_scenario(body, *, channel=None, configured=True):
+    """Like scenario(), but with a configured moderator log channel."""
+    async def runner():
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Database(str(Path(tmp) / "t.db"))
+            await db.connect()
+            await db.init_schema(SCHEMA)
+            chan = channel or LogChannel()
+            try:
+                bot = types.SimpleNamespace(
+                    db=db, get_cog=lambda name: None,
+                    cfg=types.SimpleNamespace(CANDY_RPS_LOG_CHANNEL_ID=77 if configured else None),
+                    get_channel=lambda cid: chan if cid == 77 else None,
+                )
+                cog = RPSCog(bot)
+                await body(db, cog, chan)
+                await cog.cog_unload()
+            finally:
+                await db.close()
+
+    asyncio.run(runner())
+
+
+def fields(embed):
+    return {f.name.split(" (")[0]: f.value for f in embed.fields}
+
+
+async def play_match(cog, a, b, first, second, *, bet=100, spectators=()):
+    """Run a whole 2-0 match: `first` and `second` are player A's throws (B always loses). Returns the match."""
+    match, _ = await start(cog, member(a), bet=bet)
+    await match.on_accept(click(member(b)))
+    await until(lambda: match.phase == "betting")
+    for uid, side, amount in spectators:
+        await match.on_bet_submit(click(member(uid)), member(side), amount)
+    await until(lambda: match.phase == "playing")
+    await throw(match, first, "scissors" if first == "rock" else "rock", 1)
+    await throw(match, second, "scissors" if second == "rock" else "rock", 2)
+    await until(lambda: match.task.done())
+    return match
+
+
+def test_a_finished_match_is_logged_with_ids_money_rounds_and_spectators():
+    async def body(db, cog, chan):
+        await play_match(cog, 1, 2, "rock", "rock", spectators=[(3, 1, "200"), (4, 2, "100")])
+        assert len(chan.embeds) == 1
+        e = chan.embeds[0]
+        f = fields(e)
+        assert e.title == "🧾 RPS: P1 beat P2"
+        assert "<@1> (`1`)" in f["Players"] and "<@2> (`2`)" in f["Players"]   # mention AND raw id for moderators
+        assert "Stake 100 each" in f["Money"] and "fee 15" in f["Money"] and "winner received 200" in f["Money"]
+        assert "Round 1" in f["Result"] and "Round 2" in f["Result"]
+        assert "<@3> (`3`) backed <@1> · bet 200 · got back 285" in f["Spectators"]
+        assert "<@4> (`4`) backed <@2> · bet 100 · got back 0" in f["Spectators"]
+        assert "🚩 Flags" not in f and e.colour.value == 0xF1C40F  # an ordinary match raises no flags
+        assert e.footer.text.startswith("match ")
+
+    logged_scenario(body)
+
+
+def test_the_same_two_players_meeting_repeatedly_is_flagged():
+    async def body(db, cog, chan):
+        for _ in range(3):
+            await play_match(cog, 1, 2, "rock", "rock", bet=100)
+        flagged = [("🚩 Flags" in fields(e)) for e in chan.embeds]
+        assert flagged == [False, False, True]  # the third meeting within a day trips the flag
+        flag = fields(chan.embeds[2])["🚩 Flags"]
+        assert "3" in flag and "against each other" in flag
+        # a different opponent is a fresh start
+        await play_match(cog, 1, 3, "rock", "rock")
+        assert "🚩 Flags" not in fields(chan.embeds[3])
+
+    logged_scenario(body)
+
+
+def test_large_spectator_pools_and_forfeits_are_flagged():
+    async def body(db, cog, chan):
+        # 10 candy stake, spectators wager 150 (15x the stake)
+        match, _ = await start(cog, member(1), bet=10)
+        await match.on_accept(click(member(2)))
+        await until(lambda: match.phase == "betting")
+        for uid in (3, 4, 5, 6, 7, 8, 9):
+            await match.on_bet_submit(click(member(uid)), member(1 if uid % 2 else 2), "20")
+        await until(lambda: match.accepting_moves)
+        await match.on_move(click(member(1)), "rock")  # P2 stays silent and forfeits
+        await until(lambda: match.task.done())
+        f = fields(chan.embeds[0])
+        assert "forfeited" in f["🚩 Flags"] and "wagered" in f["🚩 Flags"] and "14.0x" in f["🚩 Flags"]
+
+    logged_scenario(body)
+
+
+def test_a_match_cancelled_after_it_started_is_logged_but_lobby_expiry_is_not():
+    async def body(db, cog, chan):
+        lobby, _ = await start(cog, member(1))
+        await until(lambda: lobby.task.done())            # nobody accepted: no match ever happened
+        assert chan.embeds == []
+
+        match, _ = await start(cog, member(1))
+        await match.on_accept(click(member(2)))
+        await until(lambda: match.phase == "betting")
+        await match.on_bet_submit(click(member(3)), member(1), "50")
+        await until(lambda: match.task.done())            # nobody throws: cancelled and refunded
+        assert len(chan.embeds) == 1
+        e = chan.embeds[0]
+        assert "cancelled" in e.title and "Neither player picked" in e.description
+        assert "refunded in full" in fields(e)["Spectator bets refunded"]
+        assert [await bal(db, u) for u in (1, 2, 3)] == [START] * 3
+
+    logged_scenario(body)
+
+
+def test_without_a_log_channel_nothing_is_posted_and_nothing_breaks():
+    async def body(db, cog, chan):
+        await play_match(cog, 1, 2, "rock", "rock", spectators=[(3, 1, "100")])
+        assert chan.embeds == []
+        assert await bal(db, 1) > START  # the match still paid out normally
+
+    logged_scenario(body, configured=False)
+
+
+def test_a_broken_log_channel_never_affects_the_match_or_the_payout():
+    async def body(db, cog, chan):
+        # one backer on the winner and nobody on the loser: no spectator pool, so that bet is just refunded
+        match = await play_match(cog, 1, 2, "rock", "rock", spectators=[(3, 1, "100")])
+        assert match.message.last_embed().title == "🏆 P1 wins!"  # the winner was still announced
+        assert await bal(db, 1) == START - 100 + 190 and await bal(db, 3) == START  # duel prize paid; the lone bet refunded
+        assert cog._busy == set() and cog._matches == {}
+
+    logged_scenario(body, channel=LogChannel(fail=True))

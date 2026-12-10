@@ -226,6 +226,7 @@ class BotConfig:
     CANDY_DROP_CHANNEL_IDS: List[int] = field(default_factory=list)  # where gift drops appear (empty = no drops)
     CANDY_DROP_INTERVAL_MINUTES: int = 60
     CANDY_SHOP_LOG_CHANNEL_ID: Optional[int] = None  # optional: shop purchases are logged here so mods can hand out perks
+    CANDY_RPS_LOG_CHANNEL_ID: Optional[int] = None  # optional: moderator log of rock-paper-scissors matches (with fixing flags)
 
 
 def load_config() -> BotConfig:
@@ -333,5 +334,6 @@ def load_config() -> BotConfig:
         CANDY_WORK_CHANNEL_IDS=_get_csv_ints("CANDY_WORK_CHANNEL_IDS", [int(x) for x in data.get("CANDY_WORK_CHANNEL_IDS", [])]),
         CANDY_DROP_CHANNEL_IDS=_get_csv_ints("CANDY_DROP_CHANNEL_IDS", [int(x) for x in data.get("CANDY_DROP_CHANNEL_IDS", [])]),
         CANDY_SHOP_LOG_CHANNEL_ID=_get_optional_int("CANDY_SHOP_LOG_CHANNEL_ID") or (int(data["CANDY_SHOP_LOG_CHANNEL_ID"]) if data.get("CANDY_SHOP_LOG_CHANNEL_ID") else None),
+        CANDY_RPS_LOG_CHANNEL_ID=_get_optional_int("CANDY_RPS_LOG_CHANNEL_ID") or (int(data["CANDY_RPS_LOG_CHANNEL_ID"]) if data.get("CANDY_RPS_LOG_CHANNEL_ID") else None),
         CANDY_DROP_INTERVAL_MINUTES=max(1, _get_int("CANDY_DROP_INTERVAL_MINUTES", int(data.get("CANDY_DROP_INTERVAL_MINUTES", 60)))),
     )

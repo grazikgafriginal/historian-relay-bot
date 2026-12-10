@@ -306,6 +306,7 @@ Config (env or `CONFIG_JSON`; the channel lists are comma-separated ids):
 - `CANDY_DROP_CHANNEL_IDS` (optional) — channels the gift drops appear in. Empty = no drops.
 - `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops.
 - `CANDY_SHOP_LOG_CHANNEL_ID` (optional) — channel that gets a message for every shop purchase.
+- `CANDY_RPS_LOG_CHANNEL_ID` (optional) — moderator log for rock-paper-scissors matches (see below).
 
 Deploying this adds a few columns to the existing candy tables automatically (existing balances, workers and shop
 items are untouched).
@@ -341,3 +342,20 @@ simultaneous commands can't overspend or push anyone negative.
 Matches live in memory. Every staked or bet candy sits in a database escrow table until the match settles or is refunded, so a
 restart or crash can't lose anyone's candy: anything left in escrow is refunded when the bot starts, and a clean shutdown
 refunds in-flight matches. Dead buttons on an old match message simply do nothing.
+
+#### Moderator log for `/rps` (`CANDY_RPS_LOG_CHANNEL_ID`)
+Set this to a (moderator-only) channel and every match that was actually played gets an embed there: both players (as a mention
+**and** the raw user id, so you can act on it), the stake, what the winner received and the fee, the round-by-round result, a
+link to the match message, and every spectator's bet with the side they backed and what they got back. Matches that were
+cancelled and refunded *after* starting are logged too; challenges nobody accepted are not (nothing happened). Nothing is
+posted if the variable is unset, and a failing log channel can never delay or break a match or its payout.
+
+Because the realistic way to abuse this game is *staging* a match (two friends agree who wins while a third bets big on it), the
+log flags what looks suspicious, and the embed turns orange:
+- 🔁 **the same two players keep meeting**: 3 or more matches between the same pair within 24 hours (counted from a small audit
+  table of finished matches, so it survives restarts);
+- 💰 **a large spectator pool**: spectators wagered 5× or more the players' stake;
+- ⚠️ **a forfeit**: a player who throws the match by not picking.
+
+These are prompts to look, not verdicts; plenty of friends legitimately rematch. The thresholds are constants at the top of
+`candy_rps.py`.

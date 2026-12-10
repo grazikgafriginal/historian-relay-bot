@@ -48,6 +48,11 @@ FEE_PCT = 5  # removed from the economy: 5% of the duel pot and of the losing sp
 PERFORMANCE_PCT = 10  # of the losing spectators' pool, to the winning player (rewards a show worth betting on)
 MAX_AMOUNT = 1_000_000_000
 
+# Moderator log (CANDY_RPS_LOG_CHANNEL_ID): matches get flagged when they look like they might be fixed.
+REPEAT_PAIR_WINDOW_S = 24 * 3600  # "the same two players keep meeting" is the classic sign of a staged match...
+REPEAT_PAIR_FLAG = 3  # ...so flag it once they've played this many matches within the window
+BIG_POOL_FLAG_X = 5  # flag when spectators wagered at least this many times the players' stake
+
 _NO_MENTIONS = discord.AllowedMentions.none()
 _BLUE = discord.Colour.blue()
 _GREEN = discord.Colour.green()
@@ -229,6 +234,100 @@ class RPSMatch:
             )
         return embed
 
+    # ------------------------------------------------------------------ moderator log
+
+    def _log_channel(self):
+        cid = getattr(getattr(self.cog.bot, "cfg", None), "CANDY_RPS_LOG_CHANNEL_ID", None)
+        get_channel = getattr(self.cog.bot, "get_channel", None)
+        return get_channel(cid) if cid and get_channel else None
+
+    def _who(self, user_id) -> str:
+        return f"<@{user_id}> (`{user_id}`)"  # mention for names, raw id so moderators can act on it
+
+    def _spectator_lines(self, payouts: Optional[dict[str, int]]) -> list[str]:
+        """One line per spectator. `payouts=None` means the match was cancelled and every bet was refunded."""
+        lines = []
+        for uid, (backing, amount) in sorted(self.bets.items(), key=lambda kv: -kv[1][1])[:10]:
+            outcome = "refunded in full" if payouts is None else f"got back {payouts.get(str(uid), 0):,}"
+            lines.append(f"{self._who(uid)} backed <@{backing}> · bet {amount:,} · {outcome}")
+        if len(self.bets) > 10:
+            lines.append(f"…and {len(self.bets) - 10} more")
+        return lines
+
+    async def _send_log(self, embed: discord.Embed) -> None:
+        channel = self._log_channel()
+        if channel is None:
+            return
+        jump = getattr(self.message, "jump_url", None)
+        if jump:
+            embed.add_field(name="Match message", value=f"[jump to it]({jump})", inline=False)
+        embed.set_footer(text=f"match {self.match_id[:8]}")
+        try:
+            await channel.send(embed=embed, allowed_mentions=_NO_MENTIONS)
+        except discord.HTTPException:
+            log.warning("Could not post to the RPS moderator log channel", exc_info=True)
+
+    async def _log_result(self, winner, loser, result, how: str, outcome: str) -> None:
+        """Post a finished match to the moderator log, with flags for anything that looks staged. Never raises."""
+        try:
+            if self._log_channel() is None:
+                return
+            flags = []
+            pair = await self.db.candy_rps_pair_count(
+                self.guild_id, winner.id, loser.id, int(time.time()) - REPEAT_PAIR_WINDOW_S
+            )
+            if pair >= REPEAT_PAIR_FLAG:
+                flags.append(f"🔁 These two have now played **{pair}** matches against each other in the last "
+                             f"{REPEAT_PAIR_WINDOW_S // 3600}h (possible staged matches or candy laundering).")
+            if outcome == "forfeit":
+                flags.append(f"⚠️ **{loser.display_name}** forfeited: a pattern of this can mean an arranged result.")
+            pool = sum(amount for _, amount in self.bets.values())
+            if pool >= BIG_POOL_FLAG_X * self.bet:
+                flags.append(f"💰 Spectators wagered **{pool:,}** on a **{self.bet:,}** stake ({pool / self.bet:.1f}x).")
+
+            embed = discord.Embed(
+                title=f"🧾 RPS: {winner.display_name} beat {loser.display_name}",
+                colour=discord.Colour.orange() if flags else _GOLD,
+            )
+            embed.add_field(
+                name="Players", value=f"🏆 {self._who(winner.id)}\n💀 {self._who(loser.id)}", inline=False
+            )
+            embed.add_field(
+                name="Money",
+                value=f"Stake {self.bet:,} each · winner received {result.payouts.get(str(winner.id), 0):,} · fee {result.fee:,}",
+                inline=False,
+            )
+            embed.add_field(name="Result", value="\n".join([how.replace("**", ""), *self.history])[:1000], inline=False)
+            if self.bets:
+                spectators = "\n".join(self._spectator_lines(result.payouts))
+                note = "" if result.spectators_settled else "\n(one side had no backers, so every bet was refunded)"
+                embed.add_field(name=f"Spectators ({len(self.bets)}, {pool:,} wagered)", value=(spectators + note)[:1000], inline=False)
+            if flags:
+                embed.add_field(name="🚩 Flags", value="\n".join(flags)[:1000], inline=False)
+            await self._send_log(embed)
+        except Exception:
+            log.exception("RPS moderator log failed (the match itself is unaffected)")
+
+    async def _log_abort(self, reason: str) -> None:
+        try:
+            if self._log_channel() is None:
+                return
+            embed = discord.Embed(
+                title="🧾 RPS: match cancelled, everyone refunded",
+                description=reason.replace("**", ""),
+                colour=_RED,
+            )
+            embed.add_field(
+                name="Players",
+                value="\n".join(self._who(p.id) for p in self.players) + f"\nStake {self.bet:,} each",
+                inline=False,
+            )
+            if self.bets:
+                embed.add_field(name=f"Spectator bets refunded ({len(self.bets)})", value="\n".join(self._spectator_lines(None))[:1000], inline=False)
+            await self._send_log(embed)
+        except Exception:
+            log.exception("RPS moderator log failed (the match itself is unaffected)")
+
     # ------------------------------------------------------------------ lifecycle
 
     async def run(self) -> None:
@@ -256,6 +355,8 @@ class RPSMatch:
         except Exception:
             log.exception("RPS refund failed for match %s", self.match_id)
         await self._edit(embed=discord.Embed(title="Match cancelled", description=text, colour=colour), view=None)
+        if self.opponent is not None:  # lobby expiries and cancellations never started a match: nothing to review
+            await self._log_abort(text)
 
     async def _lobby(self) -> bool:
         try:
@@ -296,7 +397,7 @@ class RPSMatch:
                     return
                 loser = missing[0]
                 winner = b if loser.id == a.id else a
-                await self._settle(winner, loser, f"**{loser.display_name}** didn't pick in time and forfeits.")
+                await self._settle(winner, loser, f"**{loser.display_name}** didn't pick in time and forfeits.", outcome="forfeit")
                 return
             self.accepting_moves = False
 
@@ -322,10 +423,10 @@ class RPSMatch:
             await self._edit(embed=self.round_embed(revealed=True), view=None)
             await asyncio.sleep(ROUND_REVEAL_S)
 
-    async def _settle(self, winner: discord.Member, loser: discord.Member, how: str) -> None:
+    async def _settle(self, winner: discord.Member, loser: discord.Member, how: str, outcome: str = "win") -> None:
         self.phase = "done"
         result = await self.db.candy_rps_settle(
-            self.match_id, winner.id, loser.id, fee_pct=FEE_PCT, performance_pct=PERFORMANCE_PCT
+            self.match_id, winner.id, loser.id, fee_pct=FEE_PCT, performance_pct=PERFORMANCE_PCT, outcome=outcome
         )
         if result is None:  # nothing in escrow: already settled or refunded
             await self._abort("This match could not be settled, so any stakes were refunded.")
@@ -350,6 +451,7 @@ class RPSMatch:
         if result.fee:
             embed.set_footer(text=f"{result.fee:,} 🍬 fee removed from the economy")
         await self._edit(embed=embed, view=None)
+        await self._log_result(winner, loser, result, how, outcome)
 
     # ------------------------------------------------------------------ button handlers
 

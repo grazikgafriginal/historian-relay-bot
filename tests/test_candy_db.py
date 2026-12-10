@@ -935,3 +935,31 @@ def test_unbet_returns_a_late_bet_and_leaves_earlier_ones():
         await db.candy_rps_unbet("m", 3, 100)  # nothing there: harmless
 
     run_with_db(body)
+
+
+def test_settle_keeps_an_audit_trail_and_counts_repeat_pairings():
+    async def body(db):
+        now = int(__import__("time").time())
+
+        async def play(match_id, w, l):
+            await db.candy_rps_escrow(G, match_id, w, 50, kind="player")
+            await db.candy_rps_escrow(G, match_id, l, 50, kind="player")
+            await db.candy_rps_escrow(G, match_id, 9, 30, kind="spec", backing=w)
+            return await db.candy_rps_settle(match_id, w, l, fee_pct=FEE_PCT, performance_pct=PERF_PCT)
+
+        await play("m1", 1, 2)
+        await play("m2", 2, 1)  # the pair meets again with roles swapped: still the same pair
+        await play("m3", 1, 3)  # a different opponent
+        assert await db.candy_rps_pair_count(G, 1, 2, now - 60) == 2
+        assert await db.candy_rps_pair_count(G, 2, 1, now - 60) == 2  # order doesn't matter
+        assert await db.candy_rps_pair_count(G, 1, 3, now - 60) == 1
+        assert await db.candy_rps_pair_count(G, 1, 2, now + 60) == 0  # outside the window
+        assert await db.candy_rps_pair_count(2, 1, 2, now - 60) == 0   # other guilds don't count
+        row = await db.fetchone("SELECT * FROM candy_rps_matches WHERE match_id='m1'")
+        assert (row["winner_id"], row["loser_id"], row["stake"], row["spectator_total"], row["outcome"]) == ("1", "2", 50, 30, "win")
+        # refunded/cancelled matches never reach the audit table (nothing was decided)
+        await db.candy_rps_escrow(G, "m4", 1, 50, kind="player")
+        await db.candy_rps_refund("m4")
+        assert (await db.fetchone("SELECT COUNT(*) FROM candy_rps_matches"))[0] == 3
+
+    run_with_db(body)
