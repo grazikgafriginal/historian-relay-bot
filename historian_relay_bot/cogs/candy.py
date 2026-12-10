@@ -641,7 +641,7 @@ class CandyCog(commands.Cog):
                 f"a daily +{LUCKY_BONUS_PCT}% bonus on your first bets\n"
                 f"`ticket <n>` · lottery, {CANDY_TICKET_PRICE} candy each · `pot`\n"
                 "`/bj <bet>` · play the dealer, blackjack pays 7:4\n"
-                "`/dice <bet>` · roll two dice against the dealer, higher total wins\n"
+                "`/dice <bet> <exact|over|under> <1-12>` · bet on a 12-sided die; rarer bets pay more (over 6 pays 2x, one number 12x)\n"
                 "`/wheel <bet>` · spin for 0x up to 10x your bet\n"
                 "`/rps <bet> [@user]` · rock-paper-scissors duels"
             ),

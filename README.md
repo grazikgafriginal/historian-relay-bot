@@ -271,8 +271,12 @@ balance; `/candy help` explains it in Discord):
 Two instant games, both with a bet of 10 to 100,000 candy and a picture of the result. Each is settled in one atomic step before
 anything is shown (the same one-step guarantee as blackjack), and they obey the same channel limits as the rest of the event.
 
-- **`/dice <bet>`**, a dice duel. You and the dealer each roll two dice; the higher total wins even money and a tie returns your
-  bet. It is **exactly fair** (expected return 100%, checked in the tests by listing all 1,296 outcomes).
+- **`/dice <bet> <exact|over|under> <number>`** rolls one 12-sided die. Bet on an exact number, or on rolling **over** or **under**
+  a number (that number itself is excluded). The payout is 12 divided by how many numbers win, so it is fair: `over 6` (7 to 12,
+  six numbers) pays **2x**, `under 4` (1 to 3) pays **4x**, a single number pays **12x**, and `over 11` (just 12) pays **12x**.
+  Impossible bets (`over 12`, `under 1`) and ones that cover 11 or 12 numbers and would barely pay are refused. Payouts round
+  down to whole candy, which is the only edge. Example: `/dice 100 over 6` or `!dice 100 exact 7`. The picture shows all twelve
+  numbers with the winning ones in green and the roll outlined.
 - **`/wheel <bet>`**, a prize wheel with 24 equal slices: 8 of 0x, 8 of 0.5x, 3 of 1x, 4 of 1.5x and one 10x. It returns **95.8%** on
   average (23/24), so it is a small candy sink and the 10x is a real event. Half a candy rounds down.
 

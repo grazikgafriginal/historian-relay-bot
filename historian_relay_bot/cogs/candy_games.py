@@ -3,7 +3,7 @@ is shown, so a failed message can never cost or earn anyone candy. Rules and odd
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Literal, Optional
 
 import discord
 from discord import app_commands
@@ -19,9 +19,6 @@ log = logging.getLogger(__name__)
 
 MIN_BET = 10
 MAX_BET = 100_000
-_GREY = discord.Colour.light_grey()
-
-_DICE_LOOK = {"win": ("WIN", _GREEN), "lose": ("LOSE", _RED), "push": ("PUSH", _GREY)}
 
 
 class CandyGamesCog(commands.Cog):
@@ -29,8 +26,8 @@ class CandyGamesCog(commands.Cog):
         self.bot = bot
 
     # Overridable in tests: the dice and the wheel.
-    def roll(self) -> tuple[int, int]:
-        return rules.roll_pair()
+    def roll(self) -> int:
+        return rules.roll()
 
     def spin(self) -> int:
         return rules.spin()
@@ -68,27 +65,45 @@ class CandyGamesCog(commands.Cog):
 
     # ------------------------------------------------------------------ /dice
 
-    @commands.hybrid_command(name="dice", description="Roll two dice against the dealer: the higher total wins. A tie returns your bet.")
-    @app_commands.describe(bet=f"Candy to bet ({MIN_BET:,} to {MAX_BET:,})")
+    @commands.hybrid_command(
+        name="dice",
+        description="Roll a 12-sided die. Bet on one number, or on rolling over or under a number. Rarer bets pay more.",
+    )
+    @app_commands.describe(
+        bet=f"Candy to bet ({MIN_BET:,} to {MAX_BET:,})",
+        mode="exact = that number · over = higher than the number · under = lower than the number",
+        number="The number to bet on, 1 to 12",
+    )
     @commands.guild_only()
-    async def dice(self, ctx: commands.Context, bet: commands.Range[int, MIN_BET, MAX_BET]):
+    async def dice(
+        self, ctx: commands.Context, bet: commands.Range[int, MIN_BET, MAX_BET],
+        mode: Literal["exact", "over", "under"], number: commands.Range[int, 1, rules.FACES],
+    ):
         candy = await self._gate(ctx)
         if candy is False:
             return
-        mine, theirs = self.roll(), self.roll()
-        outcome = rules.duel_outcome(mine, theirs)
-        payout = rules.duel_payout(bet, outcome)
+        problem = rules.bet_problem(mode, number)
+        if problem:
+            await ctx.send(problem, ephemeral=True)
+            return
+        face = self.roll()
+        payout = rules.payout(bet, mode, number, face)
         balance = await self._settle(ctx, bet, payout)
         if balance is None:
             return
-        banner, colour = _DICE_LOOK[outcome]
-        line = {
-            "win": f"You rolled **{sum(mine)}** against **{sum(theirs)}** and win **{bet:,}** candy.",
-            "lose": f"You rolled **{sum(mine)}** against **{sum(theirs)}** and lose **{bet:,}** candy.",
-            "push": f"Both rolled **{sum(mine)}**. Your bet of **{bet:,}** candy is returned.",
-        }[outcome]
-        embed = discord.Embed(title="Dice duel", description=f"{ctx.author.mention} bets **{bet:,}** candy\n{line}", colour=colour)
-        await self._finish(ctx, candy, embed, dice_attachment(mine, theirs, banner), balance, await self._goals(candy, ctx))
+        winning = rules.winning_faces(mode, number)
+        times = rules.multiplier_text(mode, number)
+        headline = f"{mode.upper()} {number} · pays {times}"
+        won = payout > 0
+        banner, colour = ("WIN", _GREEN) if won else ("LOSE", _RED)
+        line = (f"It rolled **{face}**: you win **{payout - bet:,}** candy." if won
+                else f"It rolled **{face}**: you lose **{bet:,}** candy.")
+        embed = discord.Embed(
+            title="Dice",
+            description=f"{ctx.author.mention} bets **{bet:,}** candy on **{mode} {number}** (pays **{times}**)\n{line}",
+            colour=colour,
+        )
+        await self._finish(ctx, candy, embed, dice_attachment(face, winning, headline, banner), balance, await self._goals(candy, ctx))
 
     # ------------------------------------------------------------------ /wheel
 

@@ -28,41 +28,34 @@ def _pill(d: ImageDraw.ImageDraw, cx: float, cy: float, text: str, fill: str, in
 
 # ------------------------------------------------------------------------------------------------ dice
 
-_PIPS = {  # which of the 3x3 grid cells hold a pip for each face
-    1: [(1, 1)], 2: [(0, 0), (2, 2)], 3: [(0, 0), (1, 1), (2, 2)], 4: [(0, 0), (2, 0), (0, 2), (2, 2)],
-    5: [(0, 0), (2, 0), (1, 1), (0, 2), (2, 2)], 6: [(0, 0), (2, 0), (0, 1), (2, 1), (0, 2), (2, 2)],
-}
 
-
-def _die(d: ImageDraw.ImageDraw, x: int, y: int, face: int, size: int = 104) -> None:
-    d.rounded_rectangle((x + 4, y + 6, x + size + 4, y + size + 6), radius=18, fill="#0c1220")      # soft shadow
-    d.rounded_rectangle((x, y, x + size, y + size), radius=18, fill="#fbfaf5", outline="#c9c4b4", width=3)
-    pad, step, r = size * 0.24, size * 0.26, size * 0.075
-    for cx, cy in _PIPS[face]:
-        px, py = x + pad + cx * step, y + pad + cy * step
-        d.ellipse((px - r * 1.5, py - r * 1.5, px + r * 1.5, py + r * 1.5), fill="#c62828" if face == 1 else "#1c1c24")
-
-
-@lru_cache(maxsize=256)
-def _dice_png(player: tuple[int, int], dealer: tuple[int, int], banner: str) -> bytes:
+@lru_cache(maxsize=512)
+def _dice_png(face: int, winning: tuple[int, ...], headline: str, banner: str) -> bytes:
+    """A row of twelve chips (green = those numbers win this bet, the rolled one outlined) above the die that was rolled."""
     img = Image.new("RGB", (760, 330), _BG)
     d = ImageDraw.Draw(img)
     d.rounded_rectangle((8, 8, 751, 321), radius=24, outline="#3a4a72", width=3)
-    for label, dice, cx in (("YOU", player, 190), ("DEALER", dealer, 570)):
-        _pill(d, cx, 66, label, "#0f1626", "#cfd8dc", 20)
-        _die(d, cx - 118, 112, dice[0])
-        _die(d, cx + 14, 112, dice[1])
-        _pill(d, cx, 258, f"{sum(dice)}", "#e8f0ea", "#14202a", 26)
+    _pill(d, 380, 50, headline, "#0f1626", "#cfd8dc", 22)
+    for n in range(1, 13):
+        x0 = 24 + (n - 1) * 60
+        fill = "#2e7d4f" if n in winning else "#2b3550"
+        d.rounded_rectangle((x0, 92, x0 + 52, 144), radius=10, fill=fill,
+                            outline="#ffffff" if n == face else "#3a4a72", width=5 if n == face else 2)
+        d.text((x0 + 26, 118), str(n), font=_font(24), fill="#ffffff" if n in winning else "#8fa0c4", anchor="mm")
     fill, ink = _PILL[banner]
-    _pill(d, 380, 190, banner, fill, ink, 24)
+    edge = "#43a047" if banner == "WIN" else "#c62828"
+    d.rounded_rectangle((320, 172, 440, 292), radius=22, fill="#fbfaf5", outline=edge, width=7)
+    d.text((380, 232), str(face), font=_font(74), fill="#1c1c24", anchor="mm")
+    _pill(d, 190, 232, "ROLLED", "#0f1626", "#cfd8dc", 20)
+    _pill(d, 570, 232, banner, fill, ink, 26)
     out = BytesIO()
     img.save(out, format="PNG")
     return out.getvalue()
 
 
-def dice_attachment(player: tuple[int, int], dealer: tuple[int, int], banner: str) -> discord.File:
-    alt = f"Dice duel: you rolled {player[0]} and {player[1]} ({sum(player)}), the dealer rolled {dealer[0]} and {dealer[1]} ({sum(dealer)})."
-    return discord.File(BytesIO(_dice_png(tuple(player), tuple(dealer), banner)), filename="dice.png", description=alt)
+def dice_attachment(face: int, winning: list[int], headline: str, banner: str) -> discord.File:
+    alt = f"The die rolled {face}. {headline}: winning numbers {', '.join(map(str, winning))}. Result: {banner.lower()}."
+    return discord.File(BytesIO(_dice_png(face, tuple(winning), headline, banner)), filename="dice.png", description=alt)
 
 
 # ------------------------------------------------------------------------------------------------ wheel
