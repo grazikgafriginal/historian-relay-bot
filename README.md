@@ -285,7 +285,7 @@ commands, so only do that if you have to.
 ### Guidance for players
 The economy is meant to explain itself:
 
-- **Every card ends with "What next?"** (your own balance card and the card under every command reply): what is **ready now**
+- **Your balance card (`/bal`) has "What next?"** (everyday replies like `/work` stay short and don't repeat it): what is **ready now**
   (`work`, `daily`), what is on cooldown with a live "ready in…" timer, and the **next unfinished goal** from `/candy goals`
   with its progress and bonus. When every goal is done it points at the leaderboard, `/bj` and `/rps` instead.
   Someone else's card (`/candy balance @member`) stays a plain stat card.
@@ -294,10 +294,11 @@ The economy is meant to explain itself:
 - **Blackjack replay hint.** A finished hand's footer shows your balance and the command to repeat the same bet
   (`again: /bj 100`), when you can still afford it.
 - **"What to buy"** on your own card: the next worker's price, its income per hour and how long it takes to pay for itself,
-  and the next upgrade's price with what it adds (per `work`, and per hour from your workers). A ✅ marks what you can afford right now. It disappears once workers and multiplier are both maxed.
+  and the next upgrade's price with what it adds (per `work`, and per hour from your workers). A ✅ marks what you can afford right now. Also only on `/bal`. It disappears once workers and multiplier are both maxed.
 - **A tidier card.** Everyday replies (`work`, `pay`, ...) are the title plus three short lines (balance, income and multiplier,
-  streak and shield) with your avatar as a thumbnail, then "What next?". `/balance` (and a coinflip result) is the detailed
-  card: it adds the lucky-flip line, a small trivia footer (gifts, steal attempts, times robbed) and the "What to buy" hint.
+  streak and shield) with your avatar as a thumbnail; a newcomer's first reply adds the one-time welcome, and finishing a goal adds
+  "Goal complete!". `/bal` is the full card: it adds the lucky-flip line, a small trivia footer (gifts, steal attempts, times
+  robbed), "What next?" and "What to buy". A coinflip result also gets the lucky-flip line and footer.
 - **Bigger section headings.** Sections on cards, help, stats and the shop panel are `###` headings inside the embed text (field names
   can't be resized and look tiny), so "What next?", "What to buy" and the help sections stand out.
 - **Few emojis.** Cards and embeds use plain text. What is left is deliberate: the medals on leaderboards, ✅ for finished goals and

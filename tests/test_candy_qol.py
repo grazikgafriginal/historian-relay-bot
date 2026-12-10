@@ -87,10 +87,11 @@ def test_a_brand_new_players_first_card_welcomes_them_and_shows_what_is_ready_an
         cog, ctx, sent = build(db)
         await cog.work.callback(cog, ctx)
         embed = sent[0][0]
-        assert names(embed) == ["Welcome to the candy event!", "Goal complete!", "What next?"]   # First Shift just done
+        assert names(embed) == ["Welcome to the candy event!", "Goal complete!"]   # First Shift just done; no "What next?" on a reply
         welcome = field(embed, "Welcome to the candy event!")
         assert "1,000" in welcome and "/work" in welcome and "/candy goals" in welcome
-        nxt = field(embed, "What next?")
+        await cog.candy.callback(cog, ctx, None)                   # the balance card is where "What next?" lives
+        nxt = field(sent[1][0], "What next?")
         assert "**Ready now:** `/daily`" in nxt                    # work was just used...
         assert "`/work` <t:" in nxt and ":R>" in nxt                  # ...so it shows when it's ready again
         assert "**Goal:** Daily Grind: Claim your `/daily` (0/1) for **+100**" in nxt   # First Shift was just earned

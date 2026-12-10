@@ -65,7 +65,7 @@ WELCOME_TEXT = (
     "1. `/work` every 5 min, `/daily` once a day\n"
     "2. `/candy goals`: a bonus for every step\n"
     "3. Spend on `/hire` and `/upgrade`\n"
-    "Each card ends with **What next?** · `/candy help` lists everything."
+    "`/bal` always shows **What next?** · `/candy help` lists everything."
 )
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 
@@ -382,10 +382,10 @@ class CandyCog(commands.Cog):
 
     async def _card(
         self, ctx: commands.Context, member: discord.abc.User, row, title: str, colour: discord.Colour,
-        *, won: Optional[list] = None, detail: bool = False,
+        *, won: Optional[list] = None, detail: bool = False, full: bool = False,
     ) -> discord.Embed:
-        """A profile card. On the player's own card it also shows what to do next, and (once, to newcomers) a welcome.
-        Only a `detail` card (/balance) adds the longer extras, so everyday replies stay short."""
+        """A profile card. Everyday replies are the stat block plus, when it happens, a welcome (once) and a completed goal.
+        `detail` adds the lucky-flip line and trivia footer; `full` (only /bal) adds "What next?" and "What to buy"."""
         embed = self._profile_embed(member, row, title, colour, detail=detail)
         if member.id != ctx.author.id:
             return embed
@@ -396,9 +396,11 @@ class CandyCog(commands.Cog):
                 _section(embed, "Welcome to the candy event!", WELCOME_TEXT)
         if won:
             _section(embed, "Goal complete!", "\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won))
+        if not full:  # everyday replies stay short: "What next?" and "What to buy" live on the balance card only
+            return embed
         done = await self.bot.db.candy_goals_done(g, u)
         _section(embed, "What next?", self._next_step(row, done, now_ts()))
-        hint = self._buy_hint(row) if detail else ""
+        hint = self._buy_hint(row)
         if hint:
             _section(embed, "What to buy", hint)
         return embed
@@ -470,7 +472,7 @@ class CandyCog(commands.Cog):
         won = await self._award_goals(ctx.guild.id, target.id) if target.id == ctx.author.id else []
         if won:
             row = await self.bot.db.candy_get(ctx.guild.id, target.id)  # goal bonuses were just paid
-        await ctx.send(embed=await self._card(ctx, target, row, title, _BLUE, won=won, detail=True))
+        await ctx.send(embed=await self._card(ctx, target, row, title, _BLUE, won=won, detail=True, full=True))
 
     @candy.command(name="top", aliases=["leaderboard", "lb"], description="Top players: richest, best coinflip winnings, rock-paper-scissors or blackjack.")
     @app_commands.describe(board="candy = richest (default) · coinflip = biggest net coinflip winnings · rps = rock-paper-scissors · blackjack = blackjack winnings")
@@ -615,7 +617,7 @@ class CandyCog(commands.Cog):
             f"1. `work` every {WORK_COOLDOWN_S // 60} minutes\n"
             "2. `daily` once a day (a streak adds a bonus)\n"
             "3. `goals`: a bonus for every step\n"
-            "Your `balance` card always ends with **What next?**"
+            "`/bal` always shows **What next?** and what to buy"
         )
         _section(
             embed, "Earn",
