@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime
 import logging
 import math
@@ -55,6 +56,7 @@ STREAK_WARN_S = 12 * 3600  # warn when this little time is left to keep a streak
 STREAK_MAX_STEPS = 10  # ...up to +100%
 FAILED_STEAL_FINE = 300
 DROP_RANGE = (1000, 5000)
+DROP_JITTER = 0.5  # each drop is delayed by up to this fraction of the interval, so nobody can set a clock by them
 LEADERBOARD_SIZE = 10
 SHOP_BOARD_SIZE = 3  # players shown in the shop's blackjack panel
 
@@ -237,6 +239,7 @@ class CandyCog(commands.Cog):
 
     def __init__(self, bot):
         self.bot = bot
+        self._last_drop_channel: Optional[int] = None  # where the previous gift drop went
         self._welcomed: set[tuple[int, int]] = set()  # players already shown (or past) the welcome, to skip the DB
 
     async def cog_load(self):
@@ -1278,12 +1281,21 @@ class CandyCog(commands.Cog):
     async def _before_worker_loop(self):
         await self.bot.wait_until_ready()
 
+    @staticmethod
+    def _pick_drop_channel(ids: list[int], last: Optional[int]) -> int:
+        """A random drop channel, never the one used last time (when there is a choice), so drops keep moving around."""
+        choices = [i for i in ids if i != last] or list(ids)
+        return random.choice(choices)
+
     @tasks.loop(minutes=60)
     async def _drop_loop(self):
         if self._drop_loop.current_loop == 0:
             return
         try:
-            channel = self.bot.get_channel(random.choice(self.bot.cfg.CANDY_DROP_CHANNEL_IDS))
+            await asyncio.sleep(random.uniform(0, DROP_JITTER * self.bot.cfg.CANDY_DROP_INTERVAL_MINUTES * 60))
+            cid = self._pick_drop_channel(self.bot.cfg.CANDY_DROP_CHANNEL_IDS, self._last_drop_channel)
+            self._last_drop_channel = cid
+            channel = self.bot.get_channel(cid)
             if channel is None:
                 return
             amount = random.randint(*DROP_RANGE)

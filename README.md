@@ -349,8 +349,8 @@ Config (env or `CONFIG_JSON`; the channel lists are comma-separated ids):
 - `CANDY_COMMAND_CHANNEL_IDS` (optional) — only allow `/candy` commands in these channels (threads
   inherit their parent). Empty = anywhere. Server managers are never restricted.
 - `CANDY_WORK_CHANNEL_IDS` (optional) — a separate allow-list for `/candy work`; empty = same as above.
-- `CANDY_DROP_CHANNEL_IDS` (optional) — channels the gift drops appear in. Empty = no drops.
-- `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops.
+- `CANDY_DROP_CHANNEL_IDS` (optional) — comma-separated channels the gift drops appear in. Every drop goes to one of them at random, never the same one twice in a row, so members have to watch several. Empty = no drops.
+- `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops. Each drop is also delayed by a random 0-50% of this, so the timing is unpredictable too.
 - `CANDY_SHOP_LOG_CHANNEL_ID` (optional) — channel that gets a message for every shop purchase.
 - `CANDY_RPS_LOG_CHANNEL_ID` (optional) — moderator log for rock-paper-scissors matches (see below).
 - `CANDY_RPS_MAX_PAIR_MATCHES` (default `5`, `0` = no limit) — most `/rps` matches the same two players may play against each other within 24 hours (see below).

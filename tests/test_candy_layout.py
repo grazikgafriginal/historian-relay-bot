@@ -31,3 +31,17 @@ def test_a_shop_item_is_a_headline_with_the_description_and_small_print_beneath(
     plain = dict(row, stock=None, role_id=None, available_until=None, description="")
     assert candy.CandyCog._item_line(plain) == "**#3 · Lucky Charm** — **500** 🍬"          # nothing extra, nothing empty
     assert candy.CandyCog._item_line(dict(plain, stock=0)).endswith("↳ SOLD OUT")
+
+
+def test_gift_drops_move_around_and_never_repeat_the_last_channel():
+    import random
+    ids = [10, 20, 30]
+    picks = []
+    last = None
+    for _ in range(200):
+        last = candy.CandyCog._pick_drop_channel(ids, last)
+        picks.append(last)
+    assert all(a != b for a, b in zip(picks, picks[1:]))               # never the same channel twice running
+    assert set(picks) == set(ids)                                     # and all of them get used
+    assert candy.CandyCog._pick_drop_channel([10], 10) == 10          # a single channel is still allowed to repeat
+    assert candy.CandyCog._pick_drop_channel([10, 20], 10) == 20
