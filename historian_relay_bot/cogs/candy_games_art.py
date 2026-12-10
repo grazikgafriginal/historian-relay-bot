@@ -107,7 +107,7 @@ _COIN = 230
 _COINS = {  # face -> (rim, body, ink)
     "heads": ("#a67c00", "#f4c542", "#6b4e00"),
     "jackpot": ("#b8860b", "#ffd84d", "#7a5200"),
-    "tails": ("#607d8b", "#c3ced4", "#33434c"),
+    "tails": ("#a67c00", "#f4c542", "#6b4e00"),     # the same gold as heads: the colour must not give the result away
 }
 
 

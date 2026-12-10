@@ -162,3 +162,14 @@ def test_the_coin_animation_ends_on_the_result_and_falls_back_cleanly(monkeypatc
         assert len(sent) == 1 and "You won" in sent[0][0].title                           # no animation: the result still arrives
 
     scenario(body)
+
+
+def test_the_coin_is_gold_on_every_side_so_its_colour_never_gives_the_result_away():
+    from historian_relay_bot.cogs import candy_games_art as art
+
+    assert art._COINS["heads"] == art._COINS["tails"]                   # a loss is not a different (silver) coin
+    # and the jackpot star is gold too, just a touch brighter
+    for kind in ("heads", "tails", "jackpot"):
+        rim, body, ink = art._COINS[kind]
+        r, g, b = (int(body[i:i + 2], 16) for i in (1, 3, 5))
+        assert r > 200 and g > 170 and b < 120                           # gold, not grey or blue

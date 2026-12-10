@@ -269,7 +269,7 @@ balance; `/candy help` explains it in Discord):
 
 ### Coin toss animation (`/flip`)
 A flip first posts "Flipping the coin…" with a short animated GIF of a coin tossed into the air (about 2 seconds). It lands on **H**
-(you won), **T** (you lost) or a **star** (the 3x jackpot). Then the same message is edited into the normal result card and the
+(you won), **T** (you lost) or a **star** (the 3x jackpot). It is the same gold coin every time, so the colour never gives the result away; only the letter does. Then the same message is edited into the normal result card and the
 picture is removed, so the channel isn't left with a big image. The flip is settled and paid before the animation starts, so
 it is only presentation. The three GIFs are built on first use in a background thread (about 0.05s each) and cached; if one can't be
 built, the result card simply appears at once.
