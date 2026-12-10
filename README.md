@@ -287,6 +287,11 @@ The economy is meant to explain itself:
 - **A tidier card.** Everyday replies (`work`, `pay`, ...) are the title plus three short lines (balance, income and multiplier,
   streak and shield) with your avatar as a thumbnail, then "▶ What next?". `/balance` (and a coinflip result) is the detailed
   card: it adds the lucky-flip line, a small trivia footer (gifts, steal attempts, times robbed) and the "💡 What to buy" hint.
+- **Easier-to-scan layouts everywhere.** Leaderboards put the name and the number on one line with the small print under it;
+  `goals` spells out only the next goal and keeps the rest to one short line each; shop items are a headline (name, price) with the
+  description and stock/role/deadline beneath; `/candy help` is split into Earn / Spend / Gamble / Mischief; the blackjack embed no
+  longer repeats the cards as text under the table picture (they are in the image's alt text, and come back as text only if the
+  picture can't be drawn); the rock-paper-scissors lobby and betting screens are shorter.
 - **A one-time welcome** appears on a new player's first *successful* reply (an error doesn't use it up): the starting 1,000 candy
   and the three things to do first. Reading `/candy help` counts as the welcome. Accounts that existed before this update are
   never welcomed. `/candy help` itself opens with a three-step quick start.

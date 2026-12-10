@@ -174,17 +174,20 @@ class BlackjackGame:
         else:
             bet = f"**{total_stake:,}** 🍬" + (" (doubled)" if hands[0].doubled else "")
         embed.description = f"{self.user.mention} is playing for {bet}"
-        embed.add_field(
-            name="Dealer",
-            value=f"{_cards(dealer[:1])} `??`" if hide_hole else f"{_cards(dealer)} · {_total(dealer)}",
-        )
-        if not split:
-            embed.add_field(name="You", value=f"{_cards(hands[0].cards)} · {_total(hands[0].cards)}")
-        else:
-            for i, h in enumerate(hands):
-                marker = " ▶" if live and rnd.active == i else ""
-                note = " (doubled)" if h.doubled else ""
-                embed.add_field(name=f"Hand {i + 1}{marker}", value=f"{_cards(h.cards)} · {_total(h.cards)}{note}")
+        art = self._render(dealer, hide_hole=hide_hole, banners=banners, active=rnd.active if live else None)
+        if art is None:
+            # No picture (drawing failed): the cards go in the embed as text. With the table image they would only repeat it.
+            embed.add_field(
+                name="Dealer",
+                value=f"{_cards(dealer[:1])} `??`" if hide_hole else f"{_cards(dealer)} · {_total(dealer)}",
+            )
+            if not split:
+                embed.add_field(name="You", value=f"{_cards(hands[0].cards)} · {_total(hands[0].cards)}")
+            else:
+                for i, h in enumerate(hands):
+                    marker = " ▶" if live and rnd.active == i else ""
+                    note = " (doubled)" if h.doubled else ""
+                    embed.add_field(name=f"Hand {i + 1}{marker}", value=f"{_cards(h.cards)} · {_total(h.cards)}{note}")
         if result_field:
             embed.add_field(name="Result", value=result_field, inline=False)
         elif live:
@@ -194,7 +197,6 @@ class BlackjackGame:
             embed.set_footer(text=footer)
 
         payload: dict = {"embed": embed, "view": _GameView(self) if live else None}
-        art = self._render(dealer, hide_hole=hide_hole, banners=banners, active=rnd.active if live else None)
         if art is not None:
             embed.set_image(url="attachment://blackjack.png")
             payload["attachments"] = [art]

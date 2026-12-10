@@ -194,12 +194,12 @@ class RPSMatch:
         embed = discord.Embed(
             title="✊✋✌️ Rock-Paper-Scissors challenge!",
             description=(
-                f"{self.challenger.mention} challenges {who} to a best-of-3 for **{self.bet:,}** 🍬 each.\n"
-                f"The winner takes **{self.prize:,}** 🍬. Spectators will be able to bet once the match starts."
+                f"{self.challenger.mention} challenges {who}\n"
+                f"Best of 3 · **{self.bet:,}** 🍬 each · winner takes **{self.prize:,}** 🍬"
             ),
             colour=_BLUE,
         )
-        embed.set_footer(text=f"Open for {LOBBY_TIMEOUT_S}s")
+        embed.set_footer(text=f"Open for {LOBBY_TIMEOUT_S}s · spectators can bet once it starts")
         return embed
 
     def betting_embed(self) -> discord.Embed:
@@ -208,18 +208,18 @@ class RPSMatch:
         embed = discord.Embed(
             title="🎟️ Place your bets!",
             description=(
-                f"**{a.display_name}** vs **{b.display_name}** for **{self.bet:,}** 🍬 each. The winner takes **{self.prize:,}**.\n"
-                f"Spectators can bet below; betting closes <t:{self.betting_ends}:R>, before the first throw."
+                f"**{a.display_name}** vs **{b.display_name}**\n"
+                f"**{self.bet:,}** 🍬 each · winner takes **{self.prize:,}** 🍬\n"
+                f"Spectator betting closes <t:{self.betting_ends}:R>"
             ),
             colour=_GOLD,
         )
         for p, mine, other in ((a, pa, pb), (b, pb, pa)):
             odds = spectator_return_multiple(mine, other, FEE_PCT, PERFORMANCE_PCT)
-            returns = f"returns ~{odds:.2f}x if they win" if mine and other else "no payout yet: needs bets on both sides"
-            embed.add_field(name=p.display_name, value=f"{self._record(p.id)}\nBacked: **{mine:,}** 🍬 · {returns}", inline=True)
+            returns = f"~{odds:.2f}x if they win" if mine and other else "needs bets on both sides"
+            embed.add_field(name=p.display_name, value=f"{self._record(p.id)}\nBacked **{mine:,}** 🍬\n{returns}", inline=True)
         embed.set_footer(
-            text=f"Backers of the winner split what the losing backers lost, so a heavy favourite pays little. "
-                 f"Max {SPECTATOR_MAX_X_STAKE}x the stake per spectator."
+            text=f"Backers of the winner split the losing bets (a heavy favourite pays little) · max {SPECTATOR_MAX_X_STAKE}x the stake"
         )
         return embed
 

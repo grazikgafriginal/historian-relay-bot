@@ -474,14 +474,14 @@ class CandyCog(commands.Cog):
             }[key]
             await ctx.send(empty, ephemeral=True)
             return
-        lines = self._board_lines(key, top)
+        lines = self._board_rows(key, top)
         title, note = {
             "balance": ("🍬 Candy Leaderboard", None),
             "coinflip": ("🪙 Coinflip Winnings", "Ranked by net winnings: everything won minus everything lost."),
             "rps": ("✊ Rock-Paper-Scissors", "Ranked by net winnings from duels."),
             "blackjack": ("🃏 Blackjack", "Ranked by net winnings: everything won minus everything lost."),
         }[key]
-        embed = discord.Embed(title=title, description="\n".join(lines), colour=_BLUE)
+        embed = discord.Embed(title=title, description="\n\n".join(lines), colour=_BLUE)
         mine = await db.candy_rank(g, ctx.author.id, key)
         footer = [note] if note else []
         if mine and mine[0] > LEADERBOARD_SIZE:
@@ -489,6 +489,36 @@ class CandyCog(commands.Cog):
         if footer:
             embed.set_footer(text=" • ".join(footer))
         await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
+
+    @staticmethod
+    def _board_row(key: str, r) -> tuple[str, str]:
+        """(headline, detail) for one leaderboard entry: the number people compare, then the small print under it."""
+        if key == "balance":
+            extras = []
+            if r["multiplier"] > 1:
+                extras.append(f"{r['multiplier']}x")
+            if r["worker_count"]:
+                extras.append(f"{r['worker_count']} workers")
+            return f"**{r['candy']:,}** 🍬", " · ".join(extras)
+        if key == "coinflip":
+            flips = r["gambling_count"]
+            jackpots = f" · 🎰×{r['coinflip_jackpots']}" if r["coinflip_jackpots"] else ""
+            return f"**{r['coinflip_net']:+,}** 🍬", f"{r['coinflip_wins']}/{flips} won ({r['coinflip_wins'] / flips:.0%}){jackpots}"
+        if key == "blackjack":
+            hands = r["blackjack_hands"]
+            naturals = f" · 🃏×{r['blackjack_naturals']}" if r["blackjack_naturals"] else ""
+            return f"**{r['blackjack_net']:+,}** 🍬", f"{r['blackjack_wins']}/{hands} won ({r['blackjack_wins'] / hands:.0%}){naturals}"
+        played = r["rps_wins"] + r["rps_losses"]
+        streak = f" · 🔥 W{r['rps_streak']}" if r["rps_streak"] >= 2 else ""
+        return f"**{r['rps_net']:+,}** 🍬", f"{r['rps_wins']}W-{r['rps_losses']}L ({r['rps_wins'] / played:.0%}){streak}"
+
+    def _board_rows(self, key: str, rows) -> list[str]:
+        """The full leaderboard: a name and number, with the small print on its own line below."""
+        out = []
+        for rank, r in enumerate(rows, start=1):
+            head, detail = self._board_row(key, r)
+            out.append(f"{_MEDALS.get(rank, f'**{rank}.**')} <@{r['user_id']}> — {head}" + (f"\n↳ *{detail}*" if detail else ""))
+        return out
 
     def _board_lines(self, key: str, rows) -> list[str]:
         return [f"{_MEDALS.get(rank, f'**{rank}.**')} <@{r['user_id']}> — {self._board_line(key, r)}"
@@ -545,13 +575,14 @@ class CandyCog(commands.Cog):
         for goal in GOALS:
             if goal.id in done:
                 earned += goal.reward
-                lines.append(f"✅ ~~{goal.name}~~ — +{goal.reward:,}")
-                continue
-            progress = f"{min(goal.stat(row), goal.target):,}/{goal.target:,}"
-            marker = "⬜" if next_shown else "▶️"  # the arrow marks the one to go for next
-            next_shown = True
-            lines.append(f"{marker} **{goal.name}** — {goal.hint} · {progress} · **+{goal.reward:,}** 🍬")
-        embed = discord.Embed(title="🏆 Candy Goals", description="\n".join(lines), colour=_BLUE)
+                lines.append(f"✅ ~~{goal.name}~~ · +{goal.reward:,}")
+            elif not next_shown:  # the one to go for: spelled out, with progress
+                next_shown = True
+                progress = f"{min(goal.stat(row), goal.target):,}/{goal.target:,}"
+                lines.append(f"\n▶️ **{goal.name}** · **+{goal.reward:,}** 🍬\n↳ {goal.hint} ({progress})\n")
+            else:
+                lines.append(f"⬜ {goal.name} · +{goal.reward:,}")
+        embed = discord.Embed(title="🏆 Candy Goals", description="\n".join(lines).strip(), colour=_BLUE)
         if won:
             embed.add_field(
                 name="Just completed!",
@@ -854,16 +885,19 @@ class CandyCog(commands.Cog):
 
     @staticmethod
     def _item_line(item) -> str:
-        bits = [f"**{item['price']:,}** 🍬"]
+        """Name and price on the first line; the description and the small print (stock, role, deadline) beneath."""
+        small = []
         if item["stock"] is not None:
-            bits.append("SOLD OUT" if item["stock"] <= 0 else f"{item['stock']} left")
+            small.append("SOLD OUT" if item["stock"] <= 0 else f"{item['stock']} left")
         if item["role_id"]:
-            bits.append(f"grants <@&{item['role_id']}>")
+            small.append(f"grants <@&{item['role_id']}>")
         if item["available_until"]:
-            bits.append(f"⏳ ends <t:{item['available_until']}:R>")
-        text = f"**#{item['id']} · {item['name']}** — " + " · ".join(bits)
+            small.append(f"⏳ ends <t:{item['available_until']}:R>")
+        text = f"**#{item['id']} · {item['name']}** — **{item['price']:,}** 🍬"
         if item["description"]:
-            text += f"\n{item['description']}"
+            text += f"\n↳ {item['description']}"
+        if small:
+            text += "\n↳ " + " · ".join(small)
         return text
 
     @candy.command(name="shop", description="Browse the candy shop.")

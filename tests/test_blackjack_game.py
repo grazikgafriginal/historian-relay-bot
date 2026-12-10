@@ -111,6 +111,12 @@ def fields(embed):
     return {f.name: f.value for f in embed.fields}
 
 
+def alt(shown):
+    """What the table picture shows, as its alt text: the cards are no longer repeated as text fields in the embed."""
+    file = shown["file"] if "file" in shown else shown["attachments"][0]
+    return file.description
+
+
 def labels(view):
     return [c.label for c in view.children]
 
@@ -123,7 +129,8 @@ def test_standing_and_beating_the_dealer_pays_even_money():
         assert await bal(db, 1) == START - 100                       # the stake is out while the hand is live
         first = ctx.sent[0][1]
         assert labels(first["view"]) == ["Hit", "Stand", "Double Down (+100)"]
-        assert fields(first["embed"])["Dealer"] == "`10♥` `??`"      # the hole card is hidden
+        assert "showing 10♥" in alt(first) and "6♣" not in alt(first)   # the hole card is hidden
+        assert first["embed"].fields == []                            # and the cards are not repeated as text
         assert first["embed"].image.url == "attachment://blackjack.png" and first["file"].filename == "blackjack.png"
 
         await game.on_stand(click(u))
@@ -146,10 +153,10 @@ def test_the_dealer_draws_one_card_at_a_time_and_the_hole_card_is_revealed_first
         # dealer 10+2=12 draws 3 (15), then 5 (20)
         game, ctx = await deal(cog, u, "10♠ 10♥ 8♦ 2♣ 3♠ 5♦")
         await game.on_stand(click(u))
-        dealer_views = [fields(e["embed"])["Dealer"] for e in ctx.msg.edits]
-        assert dealer_views[0] == "`10♥` `2♣` · **12**"
-        assert dealer_views[1] == "`10♥` `2♣` `3♠` · **15**"
-        assert dealer_views[2].endswith("**20**")
+        dealer_views = [alt(e) for e in ctx.msg.edits]
+        assert dealer_views[0].endswith("dealer has 10♥ 2♣.")
+        assert dealer_views[1].endswith("dealer has 10♥ 2♣ 3♠.")
+        assert dealer_views[2].endswith("dealer has 10♥ 2♣ 3♠ 5♦.")
         assert "Dealer has **20**" in fields(ctx.msg.last())["Result"]
         assert await bal(db, 1) == START - 100
 
@@ -164,7 +171,7 @@ def test_hitting_to_a_bust_loses_immediately_and_the_dealer_does_not_draw():
         assert await bal(db, 1) == START - 100
         final = ctx.msg.last()
         assert "Bust" in fields(final)["Result"] and final.colour == discord.Colour.red()
-        assert fields(final)["Dealer"] == "`9♥` `7♣` · **16**"        # no draw: the player was already out
+        assert alt(ctx.msg.edits[-1]).endswith("dealer has 9♥ 7♣.")        # no draw: the player was already out
         assert game.done and cog._busy == set()
 
     scenario(body)
@@ -177,7 +184,7 @@ def test_a_hit_that_does_not_bust_keeps_the_hand_going_without_the_double_button
         await game.on_hit(click(u))
         edit = ctx.msg.edits[-1]
         assert labels(edit["view"]) == ["Hit", "Stand"]          # doubling is a first-move option only
-        assert "`5♠` `4♦` `2♠`" in fields(edit["embed"])["You"]
+        assert "your hand 5♠ 4♦ 2♠ (total 11)" in alt(edit)
         assert not game.done and await bal(db, 1) == START - 100
         late = click(u)
         await game.on_double(late)                                 # even a stale Double button is refused
@@ -234,7 +241,7 @@ def test_double_down_takes_one_card_pays_double_and_stands():
         await game.on_double(click(u))
         assert await bal(db, 1) == START + 200                      # staked 200, got 400 back
         final = ctx.msg.last()
-        assert "doubled" in final.description and "`5♠` `6♦` `10♠`" in fields(final)["You"]
+        assert "doubled" in final.description and "your hand 5♠ 6♦ 10♠ (total 21)" in alt(ctx.msg.edits[-1])
         assert (await db.candy_get(G, 1))["blackjack_net"] == 200
 
         game, ctx = await deal(cog, u, "5♠ 10♥ 6♦ 8♣ 2♠")         # a double that goes wrong costs both stakes
@@ -414,15 +421,14 @@ def test_splitting_a_pair_plays_two_hands_and_pays_each_one_separately():
         await game.on_split(click(u))
         assert await bal(db, 1) == START - 200                          # the second stake was taken
         live = ctx.msg.edits[-1]
-        f = fields(live["embed"])
-        assert f["Hand 1 ▶"] == "`8♠` `3♥` · **11**" and f["Hand 2"] == "`8♦` `K♣` · **18**"
+        assert "hand 1: 8♠ 3♥ (total 11); hand 2: 8♦ K♣ (total 18)" in alt(live)
         assert "200" in live["embed"].description and "2 hands" in live["embed"].description
         assert labels(live["view"]) == ["Hit", "Stand", "Double Down (+100)"]   # no second split
         assert game.round.active == 0 and not game.done
 
         await game.on_double(click(u))                                  # hand 1: stake 200, draws a 10 -> 21
         assert await bal(db, 1) == START - 300
-        assert fields(ctx.msg.edits[-1]["embed"])["Hand 2 ▶"] == "`8♦` `K♣` · **18**"   # on to hand 2
+        assert game.round.active == 1 and "hand 2: 8♦ K♣ (total 18)" in alt(ctx.msg.edits[-1])   # on to hand 2
         await game.on_stand(click(u))
 
         final = ctx.msg.last()
@@ -491,7 +497,7 @@ def test_both_split_hands_busting_ends_the_round_without_the_dealer_drawing():
         await game.on_hit(click(u))
         final = ctx.msg.last()
         assert "Hand 1: 💥 Bust" in fields(final)["Result"] and "Hand 2: 💥 Bust" in fields(final)["Result"]
-        assert fields(final)["Dealer"] == "`10♥` `6♣` · **16**"          # it never drew
+        assert alt(ctx.msg.edits[-1]).endswith("dealer has 10♥ 6♣.")          # it never drew
         assert await bal(db, 1) == START - 200 and final.colour == discord.Colour.red()
 
     scenario(body)

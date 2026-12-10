@@ -913,12 +913,12 @@ def test_leaderboard_command_renders_each_board(monkeypatch):
         await cog.leaderboard.callback(cog, ctx, "coinflip")
         embed = sent[-1][1]
         assert embed.title == "🪙 Coinflip Winnings"
-        assert "<@1> — +200 🍬 · 1/2 won (50%) · 🎰×1" in embed.description
+        assert "<@1> — **+200** 🍬\n↳ *1/2 won (50%) · 🎰×1*" in embed.description
         for u in (1, 2):  # u1 beats u2 twice
             await db.candy_rps_escrow(G, "m", u, 100, kind="player")
         await db.candy_rps_settle("m", 1, 2, fee_pct=5, performance_pct=10)
         await cog.leaderboard.callback(cog, ctx, "rps")
-        assert "<@1> — +90 🍬 · 1W-0L (100%)" in sent[-1][1].description and "<@2> — -100 🍬 · 0W-1L (0%)" in sent[-1][1].description
+        assert "<@1> — **+90** 🍬\n↳ *1W-0L (100%)*" in sent[-1][1].description and "<@2> — **-100** 🍬\n↳ *0W-1L (0%)*" in sent[-1][1].description
 
     run_with_db(body)
 
