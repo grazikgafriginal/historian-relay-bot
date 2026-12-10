@@ -32,10 +32,11 @@ class FakeMessage:
 
 class FakeResponse:
     def __init__(self):
-        self.sent, self.deferred, self.modal = [], False, None
+        self.sent, self.deferred, self.modal, self.kw = [], False, None, []
 
     async def send_message(self, content=None, **kw):
         self.sent.append(content)
+        self.kw.append(kw)
 
     async def defer(self):
         self.deferred = True
@@ -203,6 +204,7 @@ def test_throws_are_hidden_locked_and_players_only():
         assert "spectating" in spectator.response.sent[0]
         await match.on_move(p1, "rock")
         assert "Locked in" in p1.response.sent[0]  # confirmation is private (sent to the clicker only)
+        assert p1.response.kw[0]["ephemeral"] is True and p1.response.kw[0]["delete_after"] == candy_rps.LOCKED_TTL_S <= 5   # and clears itself quickly
         again = click(member(1))
         await match.on_move(again, "paper")
         assert "already locked" in again.response.sent[0] and match.moves[1] == "rock"  # can't change after seeing anything

@@ -40,6 +40,9 @@ LOBBY_TIMEOUT_S = 120  # how long an unanswered challenge stays open
 BET_WINDOW_S = 30  # spectators can bet during this window, before the first throw
 ROUND_TIMEOUT_S = 45  # a player who hasn't picked by then forfeits
 ROUND_REVEAL_S = 3  # pause showing a round's result before the next one
+# Private one-line replies to button clicks clear themselves, so a match doesn't leave a trail of "Locked in" messages.
+LOCKED_TTL_S = 3
+NOTICE_TTL_S = 8
 WINS_NEEDED = 2  # best of 3
 MAX_ROUNDS = 9  # safety net against endless ties: refund everyone
 MIN_BET = 10  # per player
@@ -462,49 +465,49 @@ class RPSMatch:
         user = interaction.user
         send = interaction.response.send_message
         if self.phase != "lobby" or self.opponent is not None or self._accepting:
-            return await send("Somebody already took this challenge.", ephemeral=True)
+            return await send("Somebody already took this challenge.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if user.id == self.challenger.id:
-            return await send("You can't accept your own challenge. Wait for an opponent or cancel it.", ephemeral=True)
+            return await send("You can't accept your own challenge. Wait for an opponent or cancel it.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if getattr(user, "bot", False):
-            return await send("Bots can't play.", ephemeral=True)
+            return await send("Bots can't play.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if self.target is not None and user.id != self.target.id:
-            return await send(f"This challenge is for {self.target.display_name}.", ephemeral=True)
+            return await send(f"This challenge is for {self.target.display_name}.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if not self.cog._claim(self.guild_id, user.id):
-            return await send("You're already in a match. Finish it first.", ephemeral=True)
+            return await send("You're already in a match. Finish it first.", ephemeral=True, delete_after=NOTICE_TTL_S)
         self._accepting = True  # no await between the check above and this line
         problem = await self.cog.pair_limit_problem(self.guild_id, self.challenger.id, user.id)
         if problem:
             self._accepting = False
             self.cog._release(self.guild_id, user.id)
-            return await send(problem, ephemeral=True)
+            return await send(problem, ephemeral=True, delete_after=NOTICE_TTL_S)
         status = await self.db.candy_rps_escrow(self.guild_id, self.match_id, user.id, self.bet, kind="player")
         if status != "ok":
             self._accepting = False
             self.cog._release(self.guild_id, user.id)
             have = int((await self.db.candy_get(self.guild_id, user.id))["candy"])
-            return await send(need_more(have, self.bet, "to accept this challenge"), ephemeral=True)
+            return await send(need_more(have, self.bet, "to accept this challenge"), ephemeral=True, delete_after=NOTICE_TTL_S)
         if self.phase == "done" or self.cancelled:  # the challenge expired while we were escrowing: give it back
             await self.db.candy_rps_refund(self.match_id)
             self.cog._release(self.guild_id, user.id)
-            return await send("Too late, that challenge just ended. Your stake was returned.", ephemeral=True)
+            return await send("Too late, that challenge just ended. Your stake was returned.", ephemeral=True, delete_after=NOTICE_TTL_S)
         self.opponent = user
         self.accepted.set()
         await interaction.response.defer()
 
     async def on_cancel(self, interaction: discord.Interaction) -> None:
         if interaction.user.id != self.challenger.id:
-            return await interaction.response.send_message("Only the challenger can cancel this.", ephemeral=True)
+            return await interaction.response.send_message("Only the challenger can cancel this.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if self.opponent is not None or self.phase != "lobby":
-            return await interaction.response.send_message("The match has already started.", ephemeral=True)
+            return await interaction.response.send_message("The match has already started.", ephemeral=True, delete_after=NOTICE_TTL_S)
         self.cancelled = True
         self.accepted.set()
         await interaction.response.defer()
 
     async def on_bet_click(self, interaction: discord.Interaction, side: discord.Member) -> None:
         if self.phase != "betting":
-            return await interaction.response.send_message("Betting is closed.", ephemeral=True)
+            return await interaction.response.send_message("Betting is closed.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if self._is_player(interaction.user.id):
-            return await interaction.response.send_message("Players can't bet on their own match.", ephemeral=True)
+            return await interaction.response.send_message("Players can't bet on their own match.", ephemeral=True, delete_after=NOTICE_TTL_S)
         await interaction.response.send_modal(_BetModal(self, side))
 
     async def on_bet_submit(self, interaction: discord.Interaction, side: discord.Member, text: str) -> None:
@@ -512,28 +515,28 @@ class RPSMatch:
         user = interaction.user
         digits = text.replace(",", "").replace(" ", "").strip()
         if not digits.isdigit() or int(digits) < 1:
-            return await send("Enter a whole number of candy, like `100`.", ephemeral=True)
+            return await send("Enter a whole number of candy, like `100`.", ephemeral=True, delete_after=NOTICE_TTL_S)
         amount = int(digits)
         if self.phase != "betting":
-            return await send("Betting just closed, so your bet wasn't placed.", ephemeral=True)
+            return await send("Betting just closed, so your bet wasn't placed.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if self._is_player(user.id):
-            return await send("Players can't bet on their own match.", ephemeral=True)
+            return await send("Players can't bet on their own match.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if amount < SPECTATOR_MIN_BET:
-            return await send(f"The minimum bet is {SPECTATOR_MIN_BET} candy.", ephemeral=True)
+            return await send(f"The minimum bet is {SPECTATOR_MIN_BET} candy.", ephemeral=True, delete_after=NOTICE_TTL_S)
         cap = max(SPECTATOR_MIN_BET, SPECTATOR_MAX_X_STAKE * self.bet)
         status = await self.db.candy_rps_escrow(
             self.guild_id, self.match_id, user.id, amount, kind="spec", backing=side.id, max_total=cap
         )
         if status == "funds":
             have = int((await self.db.candy_get(self.guild_id, user.id))["candy"])
-            return await send(need_more(have, amount, "to place that bet"), ephemeral=True)
+            return await send(need_more(have, amount, "to place that bet"), ephemeral=True, delete_after=NOTICE_TTL_S)
         if status == "other_side":
-            return await send("You've already backed the other player. You can only back one side.", ephemeral=True)
+            return await send("You've already backed the other player. You can only back one side.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if status == "over_cap":
-            return await send(f"Spectators can bet at most {cap:,} candy in total on a match with a {self.bet:,} stake.", ephemeral=True)
+            return await send(f"Spectators can bet at most {cap:,} candy in total on a match with a {self.bet:,} stake.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if self.phase != "betting":  # the window closed while we were talking to the database: undo it
             await self.db.candy_rps_unbet(self.match_id, user.id, amount)
-            return await send("Betting just closed, so your bet was returned.", ephemeral=True)
+            return await send("Betting just closed, so your bet was returned.", ephemeral=True, delete_after=NOTICE_TTL_S)
         _, total = self.bets.get(user.id, (side.id, 0))
         self.bets[user.id] = (side.id, total + amount)
         other = next(p for p in self.players if p.id != side.id)
@@ -541,7 +544,7 @@ class RPSMatch:
         await send(
             f"🎟️ You bet **{self.bets[user.id][1]:,}** 🍬 on **{side.display_name}**. "
             f"If they win it returns ~{odds:.2f}x right now (the odds shift as others bet).",
-            ephemeral=True,
+            ephemeral=True, delete_after=NOTICE_TTL_S,
         )
         await self._edit(embed=self.betting_embed())
 
@@ -549,13 +552,13 @@ class RPSMatch:
         send = interaction.response.send_message
         uid = interaction.user.id
         if self.phase != "playing" or not self.accepting_moves:
-            return await send("Not accepting throws right now.", ephemeral=True)
+            return await send("Not accepting throws right now.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if not self._is_player(uid):
-            return await send("You're spectating this one. You can bet at the start of a match.", ephemeral=True)
+            return await send("You're spectating this one. You can bet at the start of a match.", ephemeral=True, delete_after=NOTICE_TTL_S)
         if uid in self.moves:
-            return await send(f"You already locked in {EMOJI[self.moves[uid]]}. Waiting for your opponent.", ephemeral=True)
+            return await send(f"You already locked in {EMOJI[self.moves[uid]]}. Waiting for your opponent.", ephemeral=True, delete_after=LOCKED_TTL_S)
         self.moves[uid] = move
-        await send(f"Locked in {EMOJI[move]} **{move.title()}**. Waiting for your opponent…", ephemeral=True)
+        await send(f"Locked in {EMOJI[move]} **{move.title()}**. Waiting for your opponent…", ephemeral=True, delete_after=LOCKED_TTL_S)
         if len(self.moves) == 2:
             self.both_moved.set()
         else:
