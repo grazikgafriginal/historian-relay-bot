@@ -105,6 +105,10 @@ CREATE TABLE IF NOT EXISTS guessyear_stats (
   rps_losses INTEGER NOT NULL DEFAULT 0,
   rps_net INTEGER NOT NULL DEFAULT 0,             -- lifetime rock-paper-scissors profit as a player
   rps_streak INTEGER NOT NULL DEFAULT 0,          -- current rock-paper-scissors win streak
+  blackjack_hands INTEGER NOT NULL DEFAULT 0,
+  blackjack_wins INTEGER NOT NULL DEFAULT 0,      -- hands that returned more than the stake (naturals included)
+  blackjack_naturals INTEGER NOT NULL DEFAULT 0,
+  blackjack_net INTEGER NOT NULL DEFAULT 0,       -- lifetime blackjack profit, the blackjack leaderboard
   total_distance INTEGER NOT NULL DEFAULT 0,
   duel_wins INTEGER NOT NULL DEFAULT 0,
   duel_losses INTEGER NOT NULL DEFAULT 0,
@@ -426,3 +430,14 @@ CREATE TABLE IF NOT EXISTS candy_rps_matches (
 );
 
 CREATE INDEX IF NOT EXISTS idx_candy_rps_matches_pair ON candy_rps_matches(guild_id, finished_at);
+
+-- A blackjack hand in progress. The stake is taken from the player's balance when the hand starts and sits here until the
+-- hand is settled or refunded; settling deletes the row in the same transaction that pays out, so a hand can only ever
+-- be paid once, and anything left over after a restart is simply given back.
+CREATE TABLE IF NOT EXISTS candy_blackjack_hands (
+  hand_id TEXT PRIMARY KEY,
+  guild_id TEXT NOT NULL,
+  user_id TEXT NOT NULL,
+  stake INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);

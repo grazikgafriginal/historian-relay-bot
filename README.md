@@ -252,7 +252,7 @@ balance; `/candy help` explains it in Discord):
 | --- | --- |
 | `balance [member]` | Balance card: candy, multiplier, workers, gifts claimed, times robbed, shield. New accounts start with 1000 candy. |
 | `goals` | An eleven-step path through the economy (First Shift → Daily Grind → Hired Help → Nest Egg → Feeling Lucky → Sticky Fingers → Climbing the Ladder → Dedicated → Small Business → Candy Baron → Maxed Out). Each pays a one-time bonus (50 up to 8,000) and the ▶️ marks the next one to go for. They complete automatically as you play, and anyone who had already reached one before goals existed is paid the next time they use a candy command. |
-| `leaderboard [board]` | Top 10 with an optional board: **`candy`** (richest, default; shows multiplier/workers), **`coinflip`** (biggest *net* coinflip winnings: everything won minus everything lost, with win rate and jackpots) or **`rps`** (net rock-paper-scissors winnings with W-L record). If you're outside the top 10 the footer shows your rank. Mentions render as names without pinging. Coinflip and RPS boards start counting from the update (earlier results weren't recorded). |
+| `leaderboard [board]` | Top 10 with an optional board: **`candy`** (richest, default; shows multiplier/workers), **`coinflip`** (biggest *net* coinflip winnings: everything won minus everything lost, with win rate and jackpots) or **`rps`** (net rock-paper-scissors winnings with W-L record) or **`blackjack`** (net blackjack winnings with hands won and naturals). If you're outside the top 10 the footer shows your rank. Mentions render as names without pinging. Coinflip, RPS and blackjack boards start counting from the update (earlier results weren't recorded). |
 | `work` | Every 5 min: 60–120 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
 | `daily` | Every 20h: 600–1800 × multiplier candy. Claim again within 48h to build a **streak**: +10% per consecutive day, up to +100%. Miss the window and it resets (your best is kept). |
 | `buy_worker [n]` | Hire workers (max 100). Each earns **3 × your multiplier** candy per hour (passive income is deliberately the safe, slower option). The first costs 100 and **every worker you already own adds 25** to the next one's price (so #10 costs 325 and #100 costs 2,575; all 100 total about 134k). At 1× multiplier the first worker pays for itself in about a day and a half and the last in about 36 days; at a higher multiplier each pays back that many times faster, so upgrading makes the expensive late workers worth buying. Your balance card shows your hourly income. |
@@ -372,3 +372,27 @@ against each other per rolling 24 hours. The limit is checked when someone chall
 challenge is accepted, so nobody is charged for a match that can't happen, and anyone else can still take the challenge. Only
 matches played to a result count, never refunded ones. Set it to `0` to turn the limit off. It sits above the 🔁 flag (3 matches)
 on purpose: the flag shows moderators what's happening before the limit starts blocking friends who just like to rematch.
+
+### Blackjack (`/blackjack`)
+`/blackjack bet:<10–100,000>` (or `!blackjack 100`) deals you a hand against the bot's dealer on a drawn table: green felt,
+real-looking playing cards, running totals, and a banner for the result. Like `/rps` it is a top-level command (the `/candy`
+group is close to Discord's 25-subcommand limit) and follows the candy channel restrictions. It needs no new configuration.
+
+- **Playing.** Buttons under the table: **Hit**, **Stand**, and **Double Down** (first move only: one more card, your stake
+  doubles, then you stand). Reaching 21 or busting ends your turn. Only the player can press the buttons, and a hand left
+  alone for 60 seconds stands automatically. When you stand, the dealer's hole card is turned over and each draw is dealt onto
+  the table one card at a time.
+- **Rules.** A fresh shuffled 6-deck shoe for every hand (so counting cards is pointless). A natural blackjack pays **3:2**
+  (an odd stake rounds the half candy down). The dealer checks for a natural first and stands on every 17, soft 17 included.
+  A tie returns your stake. No splitting, insurance or surrender, which keeps it quick to play in a chat channel.
+- **The odds are deliberately slightly against you.** With sensible strategy a player loses about **0.8%** of what they bet in
+  the long run (measured over 500,000 simulated hands), and a casual player loses more. That keeps blackjack a candy *sink*
+  next to coinflip's exactly-fair odds, and means there's nothing to farm even though there's no cooldown. The simulation
+  script's numbers are noted in the test `test_a_player_using_sensible_strategy_is_the_underdog`.
+- **Money safety.** The stake leaves your balance in one atomic step when the hand starts and sits in an open-hand table
+  (a double takes the second stake the same way). The hand is then **decided and paid before the dealer's cards are
+  animated**, in one transaction that also deletes the open hand, so it can pay exactly once, and a failed message edit,
+  a failed picture, or a crash mid-animation can't affect anyone's candy. Hands still open at a restart are refunded. You can
+  only play one hand at a time.
+- **Leaderboard.** `/candy leaderboard board:blackjack` ranks players by net blackjack winnings.
+- **If the picture can't be drawn** (a Pillow problem on the host) the hand carries on with the cards shown as text.

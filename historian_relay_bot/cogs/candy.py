@@ -374,9 +374,9 @@ class CandyCog(commands.Cog):
         )
         await ctx.send(embed=self._profile_embed(target, row, title, _BLUE))
 
-    @candy.command(name="leaderboard", description="Top players: richest, best coinflip winnings, or rock-paper-scissors.")
-    @app_commands.describe(board="candy = richest (default) · coinflip = biggest net coinflip winnings · rps = rock-paper-scissors")
-    async def leaderboard(self, ctx: commands.Context, board: Literal["candy", "coinflip", "rps"] = "candy"):
+    @candy.command(name="leaderboard", description="Top players: richest, best coinflip winnings, rock-paper-scissors or blackjack.")
+    @app_commands.describe(board="candy = richest (default) · coinflip = biggest net coinflip winnings · rps = rock-paper-scissors · blackjack = blackjack winnings")
+    async def leaderboard(self, ctx: commands.Context, board: Literal["candy", "coinflip", "rps", "blackjack"] = "candy"):
         if not await self._gate(ctx):
             return
         db, g = self.bot.db, ctx.guild.id
@@ -387,6 +387,7 @@ class CandyCog(commands.Cog):
                 "balance": "Nobody has any candy yet. Be the first with `/candy work`!",
                 "coinflip": "Nobody has flipped a coin yet. Try `/candy coinflip`!",
                 "rps": "Nobody has played rock-paper-scissors yet. Start a match with `/rps`!",
+                "blackjack": "Nobody has played blackjack yet. Deal a hand with `/blackjack`!",
             }[key]
             await ctx.send(empty, ephemeral=True)
             return
@@ -396,6 +397,7 @@ class CandyCog(commands.Cog):
             "balance": ("🍬 Candy Leaderboard", None),
             "coinflip": ("🪙 Coinflip Winnings", "Ranked by net winnings: everything won minus everything lost."),
             "rps": ("✊ Rock-Paper-Scissors", "Ranked by net winnings from duels."),
+            "blackjack": ("🃏 Blackjack", "Ranked by net winnings: everything won minus everything lost."),
         }[key]
         embed = discord.Embed(title=title, description="\n".join(lines), colour=_BLUE)
         mine = await db.candy_rank(g, ctx.author.id, key)
@@ -420,6 +422,10 @@ class CandyCog(commands.Cog):
             flips = r["gambling_count"]
             jackpots = f" · 🎰×{r['coinflip_jackpots']}" if r["coinflip_jackpots"] else ""
             return f"{r['coinflip_net']:+,} 🍬 · {r['coinflip_wins']}/{flips} won ({r['coinflip_wins'] / flips:.0%}){jackpots}"
+        if key == "blackjack":
+            hands = r["blackjack_hands"]
+            naturals = f" · 🃏×{r['blackjack_naturals']}" if r["blackjack_naturals"] else ""
+            return f"{r['blackjack_net']:+,} 🍬 · {r['blackjack_wins']}/{hands} won ({r['blackjack_wins'] / hands:.0%}){naturals}"
         played = r["rps_wins"] + r["rps_losses"]
         streak = f" · 🔥 W{r['rps_streak']}" if r["rps_streak"] >= 2 else ""
         return f"{r['rps_net']:+,} 🍬 · {r['rps_wins']}W-{r['rps_losses']}L ({r['rps_wins'] / played:.0%}){streak}"
@@ -474,7 +480,9 @@ class CandyCog(commands.Cog):
             f"`coinflip <amount>` — {COINFLIP_WIN_CHANCE:.0%} to double your bet, and 1 in {JACKPOT_ODDS} wins is a "
             f"🎰 jackpot paying {JACKPOT_MULT}x. Your first {LUCKY_POOL_PER_MULT:,} x multiplier candy wagered each day "
             f"(UTC) earns a 🍀 +{LUCKY_BONUS_PCT}% bonus on wins\n"
-            f"`ticket <n>` — lottery tickets, {CANDY_TICKET_PRICE} candy each. `pot` shows the pot.\n\n"
+            f"`ticket <n>` — lottery tickets, {CANDY_TICKET_PRICE} candy each. `pot` shows the pot.\n"
+            "Separate commands: `/blackjack <bet>` (play the dealer, blackjack pays 3:2) and `/rps <bet> [@user]` "
+            "(rock-paper-scissors duels that others can bet on)\n\n"
             "**Mischief**\n"
             "`steal @user <amount>` — risky! Stealing about a fifth of their balance is a coin flip\n"
             f"`shield <hours>` — block thieves; costs (workers + 1) x {SHIELD_COST_PER_WORKER_HOUR} candy per hour\n"

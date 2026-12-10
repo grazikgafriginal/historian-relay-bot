@@ -147,6 +147,10 @@ class Database:
                 "rps_losses": "INTEGER NOT NULL DEFAULT 0",
                 "rps_net": "INTEGER NOT NULL DEFAULT 0",
                 "rps_streak": "INTEGER NOT NULL DEFAULT 0",
+                "blackjack_hands": "INTEGER NOT NULL DEFAULT 0",
+                "blackjack_wins": "INTEGER NOT NULL DEFAULT 0",
+                "blackjack_naturals": "INTEGER NOT NULL DEFAULT 0",
+                "blackjack_net": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
         }
@@ -2449,6 +2453,7 @@ class Database:
         "balance": ("candy", "1=1"),
         "coinflip": ("coinflip_net", "gambling_count > 0"),
         "rps": ("rps_net", "(rps_wins + rps_losses) > 0"),
+        "blackjack": ("blackjack_net", "blackjack_hands > 0"),
     }
 
     async def candy_top(self, guild_id: int, limit: int = 10, board: str = "balance") -> list[aiosqlite.Row]:
@@ -2456,7 +2461,8 @@ class Database:
         col, cond = self._CANDY_BOARDS[board]
         return await self.fetchall(
             "SELECT user_id, candy, multiplier, worker_count, gambling_count, coinflip_net, coinflip_wins, "
-            "coinflip_jackpots, rps_wins, rps_losses, rps_net, rps_streak "
+            "coinflip_jackpots, rps_wins, rps_losses, rps_net, rps_streak, "
+            "blackjack_hands, blackjack_wins, blackjack_naturals, blackjack_net "
             f"FROM candy_users WHERE guild_id=? AND {cond} ORDER BY {col} DESC, rowid ASC LIMIT ?",
             (str(guild_id), int(limit)),
         )
@@ -2653,6 +2659,90 @@ class Database:
             "GROUP BY opponent ORDER BY matches DESC, opponent LIMIT ?",
             (u, u, str(guild_id), int(since), u, u, int(limit)),
         )
+
+    # ---- blackjack ----
+
+    async def candy_bj_start(self, guild_id: int, user_id: int, hand_id: str, stake: int) -> bool:
+        """Take the stake and open a hand in one transaction. False if the player can't afford it."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ? WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (stake, str(guild_id), str(user_id), stake),
+            )
+            if cur.rowcount == 0:
+                await self._conn.rollback()
+                return False
+            await self._conn.execute(
+                "INSERT INTO candy_blackjack_hands(hand_id, guild_id, user_id, stake, created_at) VALUES (?, ?, ?, ?, ?)",
+                (hand_id, str(guild_id), str(user_id), stake, now_ts()),
+            )
+            await self._conn.commit()
+            return True
+
+    async def candy_bj_double(self, hand_id: str) -> Optional[int]:
+        """Double Down: take a second stake equal to the first. Returns the new total stake, or None if it can't be done
+        (the hand is gone, or the player can't afford it)."""
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT guild_id, user_id, stake FROM candy_blackjack_hands WHERE hand_id=?", (hand_id,)
+            ) as cur:
+                hand = await cur.fetchone()
+            if hand is None:
+                return None
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ? WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (hand["stake"], hand["guild_id"], hand["user_id"], hand["stake"]),
+            )
+            if cur.rowcount == 0:
+                await self._conn.rollback()
+                return None
+            await self._conn.execute("UPDATE candy_blackjack_hands SET stake = stake * 2 WHERE hand_id=?", (hand_id,))
+            await self._conn.commit()
+            return hand["stake"] * 2
+
+    async def candy_bj_settle(self, hand_id: str, payout: int, *, natural: bool = False) -> Optional[int]:
+        """Pay a finished hand and record it, once. Returns the hand's total stake, or None if it was already settled
+        or refunded (in which case nothing is paid)."""
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT guild_id, user_id, stake FROM candy_blackjack_hands WHERE hand_id=?", (hand_id,)
+            ) as cur:
+                hand = await cur.fetchone()
+            if hand is None:
+                return None
+            stake = int(hand["stake"])
+            await self._conn.execute("DELETE FROM candy_blackjack_hands WHERE hand_id=?", (hand_id,))
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ?, blackjack_hands = blackjack_hands + 1, "
+                "blackjack_wins = blackjack_wins + ?, blackjack_naturals = blackjack_naturals + ?, "
+                "blackjack_net = blackjack_net + ? WHERE guild_id=? AND user_id=?",
+                (payout, 1 if payout > stake else 0, 1 if natural else 0, payout - stake, hand["guild_id"], hand["user_id"]),
+            )
+            await self._conn.commit()
+            return stake
+
+    async def candy_bj_refund(self, hand_id: str) -> bool:
+        """Give a hand's stake back without counting the hand (e.g. the bot shut down mid-hand)."""
+        async with self._lock:
+            async with self._conn.execute(
+                "SELECT guild_id, user_id, stake FROM candy_blackjack_hands WHERE hand_id=?", (hand_id,)
+            ) as cur:
+                hand = await cur.fetchone()
+            if hand is None:
+                return False
+            await self._conn.execute("DELETE FROM candy_blackjack_hands WHERE hand_id=?", (hand_id,))
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?",
+                (hand["stake"], hand["guild_id"], hand["user_id"]),
+            )
+            await self._conn.commit()
+            return True
+
+    async def candy_bj_refund_all(self) -> int:
+        """Refund every hand still open (nothing survives a restart, so on startup these are all stranded)."""
+        rows = await self.fetchall("SELECT hand_id FROM candy_blackjack_hands")
+        return sum([1 for r in rows if await self.candy_bj_refund(r["hand_id"])])
 
     # ---- lottery ----
 
