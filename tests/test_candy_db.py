@@ -466,10 +466,12 @@ def test_worker_tuning_stays_worth_buying():
     assert payback_h(MAX_WORKERS) <= 40 * 24  # even the last one pays back within ~5 weeks...
     assert payback_h(MAX_WORKERS, MAX_MULTIPLIER) <= 4 * 24  # ...and within 4 days once you've upgraded fully
     assert payback_h(MAX_WORKERS) > payback_h(1) * 5  # but later workers are a real decision, not a free click
-    # Passive income is the safe, slower option: five early workers matter (>= ~a quarter of a /daily) but
-    # clearly don't out-earn active play (<= ~half of one), so there's still a reason to work, claim and gamble.
+    # Workers are a main income source (20/hour each): five early workers earn about two dailies a day, which is what
+    # makes hiring the first goal after the basics. Keep them from running away: five workers must stay under ~3 dailies
+    # a day, and a full 100 workers at 1x (48,000/day) under 50 dailies. If you raise WORKER_YIELD, watch /candystats.
     five_workers_per_day = WORKER_YIELD * 24 * 5
-    assert 0.25 * daily_avg <= five_workers_per_day <= 0.5 * daily_avg
+    assert daily_avg <= five_workers_per_day <= 3 * daily_avg
+    assert WORKER_YIELD * 24 * MAX_WORKERS <= 50 * daily_avg
 
 
 def test_upgrade_price_curve_stays_gentle():

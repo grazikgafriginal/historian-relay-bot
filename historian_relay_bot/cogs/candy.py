@@ -45,7 +45,7 @@ MAX_MULTIPLIER = 10
 #   Nth worker at 1x multiplier pays back in (base + step*(N-1)) / yield hours: #1 33h, #10 108h, #25 233h, #100 858h.
 WORKER_BASE_COST = 100  # the first worker
 WORKER_COST_STEP = 25  # every worker already owned adds this to the next one's price
-WORKER_YIELD = 3  # candy per worker per hour, x your multiplier (passive income: deliberately below active play)
+WORKER_YIELD = 20  # candy per worker per hour, x your multiplier (was 3, which made passive income a slow side dish)
 MAX_WORKERS = 100
 SHIELD_COST_PER_WORKER_HOUR = 5  # x (workers + 1) x hours
 MAX_SHIELD_HOURS = 720
