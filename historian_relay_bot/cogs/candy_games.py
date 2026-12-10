@@ -19,7 +19,7 @@ from .candy_games_art import _wheel_gif, spin_duration_s, wheel_attachment
 log = logging.getLogger(__name__)
 
 MIN_BET = 10
-MAX_BET = 100_000
+MAX_BET = 1_000_000
 WHEEL_REVEAL_S: Optional[float] = None  # seconds to wait for the animation; None = its real length (tests set 0)
 
 

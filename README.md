@@ -291,8 +291,8 @@ so a restart can neither skip it nor repeat it. No drop channels configured mean
 Workers earn 20 candy an hour each, so a full set is a lot to lose: a shield is the defence, and `/candystats` will show if this
 is shifting the economy too much.
 
-### Quick game: `/wheel`
-An instant game with a bet of 10 to 100,000 candy. It is settled in one atomic step before
+### Quick game: `/wheel` (also `!wheel`)
+An instant game with a bet of 10 to 1,000,000 candy. It is settled in one atomic step before
 anything is shown (the same one-step guarantee as blackjack), and they obey the same channel limits as the rest of the event.
 
 - **`/wheel <bet>`**, a prize wheel with 24 equal slices: 8 of 0x, 8 of 0.5x, 3 of 1x, 4 of 1.5x and one 10x. It returns **95.8%** on
