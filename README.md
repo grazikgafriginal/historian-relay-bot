@@ -268,6 +268,10 @@ balance; `/candy help` explains it in Discord):
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
 
 ### The shop
+Under the items, `/candy shop` shows a **🃏 Top blackjack players** panel: the top 3 by net blackjack winnings (with their record), your own
+rank if you're further down, and a pointer to the full board. If nobody has played yet it invites people to try `/blackjack`.
+The panel is cosmetic: if it ever can't be built, the shop is shown without it.
+
 The shop starts empty; managers stock it from Discord, no redeploy needed. **`/candy shop_seed`** adds:
 
 - five permanent **perks** you hand out by hand: Bragging Rights 200, Trivia Request 500, Server Shout-Out 750,

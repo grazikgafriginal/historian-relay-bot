@@ -53,6 +53,7 @@ STREAK_MAX_STEPS = 10  # ...up to +100%
 FAILED_STEAL_FINE = 300
 DROP_RANGE = (1000, 5000)
 LEADERBOARD_SIZE = 10
+SHOP_BOARD_SIZE = 3  # players shown in the shop's blackjack panel
 _MEDALS = {1: "🥇", 2: "🥈", 3: "🥉"}
 # Render <@id> mentions as names without pinging anyone.
 _SAFE_MENTIONS = discord.AllowedMentions.none()
@@ -391,8 +392,7 @@ class CandyCog(commands.Cog):
             }[key]
             await ctx.send(empty, ephemeral=True)
             return
-        lines = [f"{_MEDALS.get(rank, f'**{rank}.**')} <@{r['user_id']}> — {self._board_line(key, r)}"
-                 for rank, r in enumerate(top, start=1)]
+        lines = self._board_lines(key, top)
         title, note = {
             "balance": ("🍬 Candy Leaderboard", None),
             "coinflip": ("🪙 Coinflip Winnings", "Ranked by net winnings: everything won minus everything lost."),
@@ -407,6 +407,27 @@ class CandyCog(commands.Cog):
         if footer:
             embed.set_footer(text=" • ".join(footer))
         await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
+
+    def _board_lines(self, key: str, rows) -> list[str]:
+        return [f"{_MEDALS.get(rank, f'**{rank}.**')} <@{r['user_id']}> — {self._board_line(key, r)}"
+                for rank, r in enumerate(rows, start=1)]
+
+    async def _blackjack_panel(self, ctx: commands.Context) -> Optional[str]:
+        """The 'top blackjack players' panel for the shop. Never raises: the shop must work even if this can't."""
+        try:
+            db, g = self.bot.db, ctx.guild.id
+            top = await db.candy_top(g, SHOP_BOARD_SIZE, "blackjack")
+            if not top:
+                return "Nobody has played yet. Deal a hand with `/blackjack <bet>`!"
+            lines = self._board_lines("blackjack", top)
+            mine = await db.candy_rank(g, ctx.author.id, "blackjack")
+            if mine and mine[0] > SHOP_BOARD_SIZE:
+                lines.append(f"You're **#{mine[0]}** of {mine[1]}")
+            lines.append("Full board: `/candy leaderboard board:blackjack`")
+            return "\n".join(lines)
+        except Exception:
+            log.exception("Could not build the shop's blackjack panel")
+            return None
 
     @staticmethod
     def _board_line(key: str, r) -> str:
@@ -752,6 +773,9 @@ class CandyCog(commands.Cog):
             description="\n\n".join(self._item_line(i) for i in items),
             colour=_BLUE,
         )
+        panel = await self._blackjack_panel(ctx)
+        if panel:
+            embed.add_field(name="🃏 Top blackjack players", value=panel, inline=False)
         embed.set_footer(text=f"You have {row['candy']:,} candy • Buy with /candy buy <item>")
         await ctx.send(embed=embed, allowed_mentions=_SAFE_MENTIONS)
 
