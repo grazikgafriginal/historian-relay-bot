@@ -2680,9 +2680,12 @@ class Database:
             await self._conn.commit()
             return True
 
-    async def candy_bj_double(self, hand_id: str) -> Optional[int]:
-        """Double Down: take a second stake equal to the first. Returns the new total stake, or None if it can't be done
-        (the hand is gone, or the player can't afford it)."""
+    async def candy_bj_add_stake(self, hand_id: str, amount: int) -> Optional[int]:
+        """Put `amount` more candy into an open hand (a double down, or the second stake of a split): the player is
+        charged and the hand's recorded stake grows by the same amount in one transaction. Returns the hand's new total
+        stake, or None if nothing was changed (the hand is gone, or the player can't afford it)."""
+        if amount <= 0:
+            return None
         async with self._lock:
             async with self._conn.execute(
                 "SELECT guild_id, user_id, stake FROM candy_blackjack_hands WHERE hand_id=?", (hand_id,)
@@ -2692,14 +2695,14 @@ class Database:
                 return None
             cur = await self._conn.execute(
                 "UPDATE candy_users SET candy = candy - ? WHERE guild_id=? AND user_id=? AND candy >= ?",
-                (hand["stake"], hand["guild_id"], hand["user_id"], hand["stake"]),
+                (amount, hand["guild_id"], hand["user_id"], amount),
             )
             if cur.rowcount == 0:
                 await self._conn.rollback()
                 return None
-            await self._conn.execute("UPDATE candy_blackjack_hands SET stake = stake * 2 WHERE hand_id=?", (hand_id,))
+            await self._conn.execute("UPDATE candy_blackjack_hands SET stake = stake + ? WHERE hand_id=?", (amount, hand_id))
             await self._conn.commit()
-            return hand["stake"] * 2
+            return int(hand["stake"]) + amount
 
     async def candy_bj_settle(self, hand_id: str, payout: int, *, natural: bool = False) -> Optional[int]:
         """Pay a finished hand and record it, once. Returns the hand's total stake, or None if it was already settled

@@ -42,16 +42,31 @@ def test_starting_takes_the_stake_and_an_unaffordable_hand_changes_nothing():
     scenario(body)
 
 
-def test_double_down_takes_an_equal_stake_or_changes_nothing():
+def test_extra_stake_for_a_double_or_split_is_taken_atomically_or_not_at_all():
     async def body(db):
-        await db.candy_bj_start(G, 1, "h1", 400)
-        assert await db.candy_bj_double("h1") == 800
-        assert await bal(db, 1) == START - 800
-        assert await db.candy_bj_double("h1") is None          # 200 left, a second double needs 800
-        assert await bal(db, 1) == START - 800
-        assert await db.candy_bj_double("nope") is None
-        assert await db.candy_bj_settle("h1", 1600) == 800     # the settled stake is the doubled one
-        assert await bal(db, 1) == START + 800
+        await db.candy_bj_start(G, 1, "h1", 300)
+        assert await db.candy_bj_add_stake("h1", 300) == 600       # a double down: the hand's stake doubles
+        assert await bal(db, 1) == START - 600
+        assert await db.candy_bj_add_stake("h1", 300) == 900       # ...and a split adds another equal stake
+        assert await db.candy_bj_add_stake("h1", 5000) is None     # can't afford it: nothing changes
+        assert await db.candy_bj_add_stake("h1", 101) is None      # 100 left, 101 is one too many
+        assert await bal(db, 1) == START - 900
+        assert await db.candy_bj_add_stake("nope", 100) is None
+        assert await db.candy_bj_add_stake("h1", 0) is None and await db.candy_bj_add_stake("h1", -50) is None
+        assert await db.candy_bj_settle("h1", 1800) == 900         # the settled stake is the total in play
+        assert await bal(db, 1) == START + 900
+        assert (await db.candy_get(G, 1))["blackjack_net"] == 900
+
+    scenario(body)
+
+
+def test_simultaneous_extra_stakes_cannot_overspend():
+    async def body(db):
+        await db.candy_update(G, 1, candy=-(START - 500))           # 500 candy
+        await db.candy_bj_start(G, 1, "h1", 100)                    # 400 left
+        results = await asyncio.gather(*[db.candy_bj_add_stake("h1", 100) for _ in range(8)])
+        assert sorted(r for r in results if r is not None) == [200, 300, 400, 500]   # exactly four got through
+        assert await bal(db, 1) == 0                                # never negative
 
     scenario(body)
 
@@ -91,7 +106,7 @@ def test_refunds_restore_the_stake_without_counting_a_hand():
     async def body(db):
         await db.candy_bj_start(G, 1, "h1", 100)
         await db.candy_bj_start(G, 2, "h2", 250)
-        await db.candy_bj_double("h2")
+        await db.candy_bj_add_stake("h2", 250)
         assert await db.candy_bj_refund_all() == 2
         assert (await bal(db, 1), await bal(db, 2)) == (START, START)
         assert (await db.candy_get(G, 1))["blackjack_hands"] == 0

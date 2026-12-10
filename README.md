@@ -378,21 +378,31 @@ on purpose: the flag shows moderators what's happening before the limit starts b
 real-looking playing cards, running totals, and a banner for the result. Like `/rps` it is a top-level command (the `/candy`
 group is close to Discord's 25-subcommand limit) and follows the candy channel restrictions. It needs no new configuration.
 
-- **Playing.** Buttons under the table: **Hit**, **Stand**, and **Double Down** (first move only: one more card, your stake
-  doubles, then you stand). Reaching 21 or busting ends your turn. Only the player can press the buttons, and a hand left
+- **Playing.** Buttons under the table: **Hit**, **Stand**, **Double Down** (the first move of a hand: one more card, that
+  hand's stake doubles, then it stands) and **Split** (see below). Reaching 21 or busting ends a hand. Only the player can press the buttons, and a hand left
   alone for 60 seconds stands automatically. When you stand, the dealer's hole card is turned over and each draw is dealt onto
   the table one card at a time.
 - **Rules.** A fresh shuffled 6-deck shoe for every hand (so counting cards is pointless). A natural blackjack pays **3:2**
   (an odd stake rounds the half candy down). The dealer checks for a natural first and stands on every 17, soft 17 included.
-  A tie returns your stake. No splitting, insurance or surrender, which keeps it quick to play in a chat channel.
-- **The odds are deliberately slightly against you.** With sensible strategy a player loses about **0.8%** of what they bet in
-  the long run (measured over 500,000 simulated hands), and a casual player loses more. That keeps blackjack a candy *sink*
-  next to coinflip's exactly-fair odds, and means there's nothing to farm even though there's no cooldown. The simulation
-  script's numbers are noted in the test `test_a_player_using_sensible_strategy_is_the_underdog`.
+  A tie returns your stake. No insurance or surrender, which keeps it quick to play in a chat channel.
+- **Splitting.** When your first two cards are a pair (the same value, so a K and a Q count) a **Split (+stake)** button
+  appears. It takes a second stake equal to the first and turns the pair into two hands, each dealt one more card; the table
+  shows both side by side with a gold frame around the one you're playing, and you play them in order. Rules: you can split
+  **once** (no re-splitting), you **can double down** on a split hand (that hand's stake only), **split aces get one card each
+  and then stand**, and a 21 on a split hand is just 21, paying 1:1 rather than the 3:2 of a real blackjack. Each hand is
+  judged against the dealer on its own, and the result card lists every hand with the net total. If you can't afford the second
+  stake the button just tells you so and the hand carries on.
+- **The odds are deliberately slightly against you.** With sensible strategy (including when to split) a player loses about
+  **0.6%** of what they bet in the long run (measured over 400,000 simulated rounds; it was about 1% before splitting existed
+  and splitting hands a little back to the player), and a casual player loses more. That keeps blackjack a candy *sink*
+  next to coinflip's exactly-fair odds, and means there's nothing to farm even though there's no cooldown. Cheap seeded versions of the
+  simulation run in the test suite (`test_blackjack_rules.py`) so a rule change that made the table beatable would fail.
 - **Money safety.** The stake leaves your balance in one atomic step when the hand starts and sits in an open-hand table
-  (a double takes the second stake the same way). The hand is then **decided and paid before the dealer's cards are
-  animated**, in one transaction that also deletes the open hand, so it can pay exactly once, and a failed message edit,
+  (a double down or a split takes its extra stake the same way and grows the same open hand, so a split round is still one
+  record). The round is then **decided and paid before the dealer's cards are animated**, in one transaction that also deletes
+  the open hand, so it can pay exactly once, and a failed message edit,
   a failed picture, or a crash mid-animation can't affect anyone's candy. Hands still open at a restart are refunded. You can
   only play one hand at a time.
-- **Leaderboard.** `/candy leaderboard board:blackjack` ranks players by net blackjack winnings.
+- **Leaderboard.** `/candy leaderboard board:blackjack` ranks players by net blackjack winnings. A split round counts as one
+  round: it is "won" if it returned more than everything staked on both hands.
 - **If the picture can't be drawn** (a Pillow problem on the host) the hand carries on with the cards shown as text.

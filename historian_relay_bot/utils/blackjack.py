@@ -4,8 +4,11 @@ House rules (kept deliberately simple, and priced so the player is a small under
   * a fresh, freshly shuffled 6-deck shoe for every hand, so counting cards is pointless
   * a natural blackjack (an ace and a ten-value card as the first two cards) pays 3:2
   * the dealer checks for a natural first and stands on every 17 (soft 17 included)
-  * the player may Hit, Stand, or Double Down on the first two cards (one card, then stand; no limits on which totals)
-  * no splitting, no insurance, no surrender
+  * the player may Hit, Stand, or Double Down on the first two cards of a hand (one card, then stand; any total)
+  * a pair (two cards of the same value, so a K and a Q count) can be split once into two hands, each with its own
+    equal stake; no re-splitting. You may double down on a split hand. Split aces get one card each and then stand,
+    and a 21 on a split hand is just 21, not a blackjack (so it pays 1:1)
+  * no insurance, no surrender
 """
 from __future__ import annotations
 
@@ -89,11 +92,12 @@ class Result:
         return self.payout - self.stake
 
 
-def resolve(stake: int, player: list[Card], dealer: list[Card], *, doubled: bool = False) -> Result:
-    """Settle a finished hand. `stake` is everything the player has in (already doubled if they doubled)."""
+def resolve(stake: int, player: list[Card], dealer: list[Card], *, doubled: bool = False, split: bool = False) -> Result:
+    """Settle a finished hand. `stake` is everything the player has in on that hand (already doubled if they doubled).
+    A two-card 21 only counts as a blackjack on an unsplit hand."""
     p, _ = hand_value(player)
     d, _ = hand_value(dealer)
-    player_natural = is_blackjack(player) and not doubled
+    player_natural = is_blackjack(player) and not doubled and not split
     dealer_natural = is_blackjack(dealer)
     if p > 21:
         return Result("bust", 0, stake)
@@ -108,3 +112,130 @@ def resolve(stake: int, player: list[Card], dealer: list[Card], *, doubled: bool
     if p == d:
         return Result("push", stake, stake)
     return Result("lose", 0, stake)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# A whole round: the deal, the player's hand(s), the dealer, the results. Pure game state, no money and no Discord.
+# The caller takes any extra stake (double, split) *before* calling double()/split(), after asking can_double()/can_split().
+# ---------------------------------------------------------------------------------------------------------------
+
+@dataclass
+class Hand:
+    cards: list[Card]
+    stake: int
+    doubled: bool = False
+    stood: bool = False        # this hand is finished: stood, doubled, reached 21, or busted
+    from_split: bool = False
+
+    @property
+    def total(self) -> int:
+        return hand_value(self.cards)[0]
+
+
+class Round:
+    """One round of blackjack for one player. Deal order: player, dealer, player, dealer (dealer's second is the hole card)."""
+
+    def __init__(self, shoe: list[Card], stake: int):
+        self.shoe = shoe
+        p1 = shoe.pop()
+        d1 = shoe.pop()
+        p2 = shoe.pop()
+        d2 = shoe.pop()
+        self.hands: list[Hand] = [Hand([p1, p2], stake)]
+        self.dealer: list[Card] = [d1, d2]
+        self.active: Optional[int] = 0  # index of the hand being played; None once the player has nothing left to do
+        if is_blackjack(self.hands[0].cards) or is_blackjack(self.dealer):  # the dealer peeks: a natural ends the round now
+            self.hands[0].stood = True
+            self.active = None
+
+    # -- state --
+
+    @property
+    def over(self) -> bool:
+        """The player has nothing left to decide (the dealer's turn, or settlement)."""
+        return self.active is None
+
+    @property
+    def current(self) -> Optional[Hand]:
+        return None if self.active is None else self.hands[self.active]
+
+    @property
+    def total_stake(self) -> int:
+        return sum(h.stake for h in self.hands)
+
+    def _advance(self) -> None:
+        for h in self.hands:
+            if h.total >= 21:
+                h.stood = True
+        self.active = next((i for i, h in enumerate(self.hands) if not h.stood), None)
+
+    # -- what the player may do now --
+
+    def can_double(self) -> bool:
+        h = self.current
+        return h is not None and len(h.cards) == 2 and not h.doubled
+
+    def can_split(self) -> bool:
+        h = self.current
+        return (
+            h is not None and len(self.hands) == 1 and len(h.cards) == 2 and not h.doubled
+            and card_value(h.cards[0].rank) == card_value(h.cards[1].rank)
+        )
+
+    # -- actions (each moves on to the next hand when the current one is finished) --
+
+    def hit(self) -> Card:
+        h = self.current
+        card = self.shoe.pop()
+        h.cards.append(card)
+        self._advance()
+        return card
+
+    def stand(self) -> None:
+        self.current.stood = True
+        self._advance()
+
+    def stand_all(self) -> None:
+        """Used when the player walks away: every unfinished hand stands."""
+        for h in self.hands:
+            h.stood = True
+        self.active = None
+
+    def double(self) -> Card:
+        """Double the current hand's stake (the extra stake must already be taken), take exactly one card, and stand."""
+        h = self.current
+        h.stake *= 2
+        h.doubled = True
+        card = self.shoe.pop()
+        h.cards.append(card)
+        h.stood = True
+        self._advance()
+        return card
+
+    def split(self) -> None:
+        """Split the pair into two hands (the second stake must already be taken). Each gets one more card."""
+        h = self.hands[0]
+        a, b = h.cards
+        first = Hand([a, self.shoe.pop()], h.stake, from_split=True)
+        second = Hand([b, self.shoe.pop()], h.stake, from_split=True)
+        if a.rank == "A":  # split aces: one card each, then they stand
+            first.stood = second.stood = True
+        self.hands = [first, second]
+        self.active = 0
+        self._advance()
+
+    # -- the dealer and the verdict --
+
+    def dealer_needed(self) -> bool:
+        """Does the dealer play on? Not if every hand busted, or a natural already decided the round."""
+        if is_blackjack(self.dealer) or (len(self.hands) == 1 and is_blackjack(self.hands[0].cards)):
+            return False
+        return any(h.total <= 21 for h in self.hands)
+
+    def play_dealer(self) -> list[Card]:
+        """Finish the round: everything unfinished stands, then the dealer draws if they need to. Returns the cards drawn."""
+        self.stand_all()
+        return play_dealer(self.shoe, self.dealer) if self.dealer_needed() else []
+
+    def results(self) -> list[Result]:
+        return [resolve(h.stake, h.cards, self.dealer, doubled=h.doubled, split=h.from_split) for h in self.hands]

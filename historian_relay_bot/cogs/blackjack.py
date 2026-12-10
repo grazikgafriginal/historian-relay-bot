@@ -2,12 +2,13 @@
 
 The money is handled in three atomic steps so nothing can be lost or paid twice (see the candy_bj_* methods in db.py):
   start    the stake is taken from the balance and recorded as an open hand, in one transaction
-  double   a second, equal stake is taken the same way (only on the first move, only if affordable)
-  settle   the hand's row is deleted and the payout credited in one transaction, so a hand pays exactly once
+  extra    a double down or a split takes more stake the same way (only if affordable), growing the same open hand
+  settle   the hand's row is deleted and the payout credited in one transaction, so a round pays exactly once
 
 The result is decided and paid *before* the dealer's cards are animated onto the table, so a failed message edit or a
 crash during the animation can't affect anyone's candy. Hands that are still open when the bot restarts are refunded.
-Rules are in utils/blackjack.py.
+Rules and the state of the table (hands, splitting, turn order, dealer) are in utils/blackjack.py; this file is the Discord and
+money side of it.
 """
 from __future__ import annotations
 
@@ -25,11 +26,10 @@ from discord.ext import commands
 from historian_relay_bot.utils.blackjack import (
     Card,
     Result,
+    Round,
     hand_value,
     is_blackjack,
     new_shoe,
-    play_dealer,
-    resolve,
 )
 
 from .blackjack_art import table_attachment
@@ -67,21 +67,37 @@ def _total(cards: list[Card]) -> str:
     return f"**{total}**" + (" (soft)" if soft and total != 21 else "")
 
 
+def _hand_line(result: Result, dealer_total: int) -> str:
+    """One line describing how a single hand ended (used when there are two hands)."""
+    if result.outcome == "bust":
+        return f"💥 Bust. Lost **{result.stake:,}** 🍬"
+    if result.outcome == "lose":
+        return f"💸 Dealer's **{dealer_total}** wins. Lost **{result.stake:,}** 🍬"
+    if result.outcome == "push":
+        return "🤝 Push. Stake returned"
+    return f"🏆 Won **{result.profit:,}** 🍬" + (" (dealer bust)" if dealer_total > 21 else "")
+
+
 class _GameView(discord.ui.View):
-    """Hit / Stand / Double Down. Double only exists on the first move."""
+    """Hit / Stand, plus Double Down and Split while they are allowed."""
 
     def __init__(self, game: "BlackjackGame"):
         super().__init__(timeout=None)  # the game runs its own idle timer
         self.game = game
+        rnd, hand = game.round, game.round.current
         hit = discord.ui.Button(label="Hit", emoji="➕", style=discord.ButtonStyle.primary)
         stand = discord.ui.Button(label="Stand", emoji="✋", style=discord.ButtonStyle.secondary)
         hit.callback, stand.callback = game.on_hit, game.on_stand
         self.add_item(hit)
         self.add_item(stand)
-        if len(game.player) == 2:
-            double = discord.ui.Button(label=f"Double Down (+{game.stake:,})", emoji="💰", style=discord.ButtonStyle.success)
+        if rnd.can_double():
+            double = discord.ui.Button(label=f"Double Down (+{hand.stake:,})", emoji="💰", style=discord.ButtonStyle.success)
             double.callback = game.on_double
             self.add_item(double)
+        if rnd.can_split():
+            split = discord.ui.Button(label=f"Split (+{hand.stake:,})", emoji="✂️", style=discord.ButtonStyle.success)
+            split.callback = game.on_split
+            self.add_item(split)
 
     async def interaction_check(self, interaction: discord.Interaction) -> bool:
         if interaction.user.id != self.game.user.id:
@@ -91,18 +107,14 @@ class _GameView(discord.ui.View):
 
 
 class BlackjackGame:
-    """One hand, from the deal to the payout."""
+    """One round, from the deal to the payout: the table state (Round) plus the money and the Discord message."""
 
     def __init__(self, cog: "BlackjackCog", ctx: commands.Context, user: discord.Member, stake: int):
         self.cog, self.db = cog, cog.bot.db
         self.guild_id = ctx.guild.id
         self.user = user
-        self.stake = stake
         self.hand_id = uuid.uuid4().hex
-        self.shoe = cog.make_shoe()
-        self.player: list[Card] = []
-        self.dealer: list[Card] = []
-        self.doubled = False
+        self.round = Round(cog.make_shoe(), stake)
         self.done = False
         self.message: Optional[discord.Message] = None
         self.lock = asyncio.Lock()
@@ -111,43 +123,77 @@ class BlackjackGame:
 
     # ------------------------------------------------------------------ display
 
-    def _render(self, dealer: list[Card], *, hide_hole: bool, banner: str = "") -> Optional[discord.File]:
+    def _render(self, dealer: list[Card], *, hide_hole: bool, banners: list[str], active: Optional[int]) -> Optional[discord.File]:
         try:
-            return table_attachment(self.player, dealer, hide_hole=hide_hole, banner=banner)
+            return table_attachment([h.cards for h in self.round.hands], dealer, hide_hole=hide_hole, banners=banners, active=active)
         except Exception:  # a drawing problem must never cost anyone a hand: fall back to the text-only card display
             log.exception("Could not draw the blackjack table")
             return None
 
     def _payload(
-        self, *, dealer: Optional[list[Card]] = None, hide_hole: bool = True, result: Optional[Result] = None,
+        self, *, dealer: Optional[list[Card]] = None, hide_hole: bool = True, results: Optional[list[Result]] = None,
         footer: str = "", live: bool = False,
     ) -> dict:
-        dealer = self.dealer if dealer is None else dealer
-        banner, colour, headline = _LOOKS[result.outcome] if result else ("", _BLUE, "")
-        embed = discord.Embed(title="🃏 Blackjack", colour=colour)
-        bet = f"**{self.stake:,}** 🍬" + (" (doubled)" if self.doubled else "")
-        embed.description = f"{self.user.mention} is playing for {bet}"
-        shown_total = f"showing **{hand_value(dealer[:1])[0]}**" if hide_hole else _total(dealer)
-        embed.add_field(name="Dealer", value=f"{_cards(dealer[:1])} `??`" if hide_hole else f"{_cards(dealer)} · {shown_total}")
-        embed.add_field(name="You", value=f"{_cards(self.player)} · {_total(self.player)}")
-        if result:
-            if result.outcome == "bust":
-                detail = f"You lose **{result.stake:,}** 🍬."
-            elif result.outcome == "lose":
-                detail = f"Dealer has **{hand_value(dealer)[0]}**. You lose **{result.stake:,}** 🍬."
-            elif result.outcome == "push":
-                detail = f"Both on **{hand_value(dealer)[0]}**." if not is_blackjack(self.player) else "Both have blackjack."
+        rnd = self.round
+        hands = rnd.hands
+        split = len(hands) > 1
+        dealer = rnd.dealer if dealer is None else dealer
+        dealer_total = hand_value(dealer)[0]
+
+        banners: list[str] = []
+        colour = _BLUE
+        result_field: Optional[str] = None
+        if results:
+            if not split:
+                result = results[0]
+                banner, colour, headline = _LOOKS[result.outcome]
+                if result.outcome == "bust":
+                    detail = f"You lose **{result.stake:,}** 🍬."
+                elif result.outcome == "lose":
+                    detail = f"Dealer has **{dealer_total}**. You lose **{result.stake:,}** 🍬."
+                elif result.outcome == "push":
+                    detail = f"Both on **{dealer_total}**." if not is_blackjack(hands[0].cards) else "Both have blackjack."
+                else:
+                    detail = f"You win **{result.profit:,}** 🍬."
+                    if result.outcome == "win" and dealer_total > 21:
+                        banner, headline = "DEALER BUST", "🏆 **Dealer busts, you win!**"
+                banners = [banner]
+                result_field = f"{headline}\n{detail}"
             else:
-                detail = f"You win **{result.profit:,}** 🍬."
-                if result.outcome == "win" and hand_value(dealer)[0] > 21:
-                    banner, headline = "DEALER BUST", "🏆 **Dealer busts, you win!**"
-            embed.add_field(name="Result", value=f"{headline}\n{detail}", inline=False)
+                net = sum(r.profit for r in results)
+                colour = _GREEN if net > 0 else _RED if net < 0 else _GREY
+                banners = [_LOOKS[r.outcome][0] for r in results]
+                verdict = f"**Net {net:+,}** 🍬" if net else "**Even**: nothing won or lost"
+                result_field = "\n".join([f"Hand {i + 1}: {_hand_line(r, dealer_total)}" for i, r in enumerate(results)] + [verdict])
+
+        embed = discord.Embed(title="🃏 Blackjack", colour=colour)
+        total_stake = rnd.total_stake
+        if split:
+            bet = f"**{total_stake:,}** 🍬 over {len(hands)} hands"
+        else:
+            bet = f"**{total_stake:,}** 🍬" + (" (doubled)" if hands[0].doubled else "")
+        embed.description = f"{self.user.mention} is playing for {bet}"
+        embed.add_field(
+            name="Dealer",
+            value=f"{_cards(dealer[:1])} `??`" if hide_hole else f"{_cards(dealer)} · {_total(dealer)}",
+        )
+        if not split:
+            embed.add_field(name="You", value=f"{_cards(hands[0].cards)} · {_total(hands[0].cards)}")
+        else:
+            for i, h in enumerate(hands):
+                marker = " ▶" if live and rnd.active == i else ""
+                note = " (doubled)" if h.doubled else ""
+                embed.add_field(name=f"Hand {i + 1}{marker}", value=f"{_cards(h.cards)} · {_total(h.cards)}{note}")
+        if result_field:
+            embed.add_field(name="Result", value=result_field, inline=False)
         elif live:
-            embed.set_footer(text=f"Hit, Stand or Double Down · {IDLE_TIMEOUT_S}s to decide")
+            hint = "Hit, Stand" + (", Double Down" if rnd.can_double() else "") + (" or Split" if rnd.can_split() else "")
+            embed.set_footer(text=f"{hint} · {IDLE_TIMEOUT_S}s to decide")
         if footer:
             embed.set_footer(text=footer)
+
         payload: dict = {"embed": embed, "view": _GameView(self) if live else None}
-        art = self._render(dealer, hide_hole=hide_hole, banner=banner)
+        art = self._render(dealer, hide_hole=hide_hole, banners=banners, active=rnd.active if live else None)
         if art is not None:
             embed.set_image(url="attachment://blackjack.png")
             payload["attachments"] = [art]
@@ -165,18 +211,14 @@ class BlackjackGame:
     # ------------------------------------------------------------------ lifecycle
 
     async def start(self, ctx: commands.Context) -> None:
-        """Deal, post the table, and either hand control to the buttons or finish straight away on a natural."""
-        for _ in range(2):
-            self.player.append(self.shoe.pop())
-            self.dealer.append(self.shoe.pop())
-        natural = is_blackjack(self.player) or is_blackjack(self.dealer)
-        payload = self._payload(live=not natural)
+        """Post the dealt table, and either hand control to the buttons or finish straight away on a natural."""
+        payload = self._payload(live=not self.round.over)
         send = {"embed": payload["embed"], "view": payload["view"]}
         if "attachments" in payload:
             send["file"] = payload["attachments"][0]
         self.message = await ctx.send(**send)
         self._touch()
-        if natural:
+        if self.round.over:
             async with self.lock:
                 await self._finish()
         else:
@@ -200,17 +242,18 @@ class BlackjackGame:
         self.done = True
         if self._idle_task is not None and self._idle_task is not asyncio.current_task():
             self._idle_task.cancel()
+        rnd = self.round
         try:
-            player_total = hand_value(self.player)[0]
-            natural = is_blackjack(self.player) and not self.doubled
-            drawn: list[Card] = []
-            if player_total <= 21 and not natural and not is_blackjack(self.dealer):
-                drawn = play_dealer(self.shoe, self.dealer)
-            result = resolve(self.stake, self.player, self.dealer, doubled=self.doubled)
+            drawn = rnd.play_dealer()  # anything unfinished stands, then the dealer draws if it needs to
+            results = rnd.results()
+            payout = sum(r.payout for r in results)
 
             # Money first: settle (exactly once) before any cosmetic work.
-            settled = await self.db.candy_bj_settle(self.hand_id, result.payout, natural=result.outcome == "blackjack")
+            natural = len(results) == 1 and results[0].outcome == "blackjack"
+            settled = await self.db.candy_bj_settle(self.hand_id, payout, natural=natural)
             balance = (await self.db.candy_get(self.guild_id, self.user.id))["candy"]
+            if settled is not None and settled != rnd.total_stake:  # can't happen; if it ever does, someone needs to see it
+                log.error("Blackjack stake mismatch: recorded %s, table %s", settled, rnd.total_stake)
             note = "⏱️ Out of time, so you stood automatically. " if auto else ""
             if settled is None:  # the hand was refunded behind our back (e.g. the bot was shutting down)
                 await self._edit(**self._payload(
@@ -218,16 +261,24 @@ class BlackjackGame:
                 return
 
             # The reveal: hole card first, then each card the dealer draws, then the verdict.
-            base = self.dealer[: len(self.dealer) - len(drawn)]
+            base = rnd.dealer[: len(rnd.dealer) - len(drawn)]
             await self._edit(**self._payload(dealer=base, hide_hole=False, footer=note))
             for i in range(1, len(drawn) + 1):
                 await asyncio.sleep(DEAL_DELAY_S)
                 await self._edit(**self._payload(dealer=base + drawn[:i], hide_hole=False, footer=note))
             if drawn or auto:
                 await asyncio.sleep(DEAL_DELAY_S / 2)
-            await self._edit(**self._payload(hide_hole=False, result=result, footer=f"{note}Balance: {balance:,} 🍬"))
+            await self._edit(**self._payload(hide_hole=False, results=results, footer=f"{note}Balance: {balance:,} 🍬"))
         finally:
             self.cog.forget(self)
+
+    async def _continue(self) -> None:
+        """After a move: on to the next hand, or the dealer's turn if the player is done."""
+        self._touch()
+        if self.round.over:
+            await self._finish()
+        else:
+            await self._edit(**self._payload(live=True))
 
     # ------------------------------------------------------------------ button handlers
 
@@ -238,34 +289,44 @@ class BlackjackGame:
         async with self.lock:
             if self.done:
                 return await self._too_late(interaction)
-            self.player.append(self.shoe.pop())
             await interaction.response.defer()
-            self._touch()
-            if hand_value(self.player)[0] >= 21:  # bust, or 21 (nothing better to do): the hand is over
-                return await self._finish()
-            await self._edit(**self._payload(live=True))
+            self.round.hit()
+            await self._continue()
 
     async def on_stand(self, interaction: discord.Interaction) -> None:
         async with self.lock:
             if self.done:
                 return await self._too_late(interaction)
             await interaction.response.defer()
-            await self._finish()
+            self.round.stand()
+            await self._continue()
 
     async def on_double(self, interaction: discord.Interaction) -> None:
         async with self.lock:
             if self.done:
                 return await self._too_late(interaction)
-            if len(self.player) != 2 or self.doubled:
-                return await interaction.response.send_message("You can only double down on your first move.", ephemeral=True)
-            new_stake = await self.db.candy_bj_double(self.hand_id)
-            if new_stake is None:
-                return await interaction.response.send_message(
-                    f"You need {self.stake:,} more candy to double down.", ephemeral=True)
-            self.stake, self.doubled = new_stake, True
-            self.player.append(self.shoe.pop())  # exactly one more card, then the hand stands
+            if not self.round.can_double():
+                return await interaction.response.send_message("You can only double down on the first move of a hand.", ephemeral=True)
+            cost = self.round.current.stake  # the extra stake equals this hand's stake
+            if await self.db.candy_bj_add_stake(self.hand_id, cost) is None:
+                return await interaction.response.send_message(f"You need {cost:,} more candy to double down.", ephemeral=True)
             await interaction.response.defer()
-            await self._finish()
+            self.round.double()  # exactly one more card, then this hand stands
+            await self._continue()
+
+    async def on_split(self, interaction: discord.Interaction) -> None:
+        async with self.lock:
+            if self.done:
+                return await self._too_late(interaction)
+            if not self.round.can_split():
+                return await interaction.response.send_message(
+                    "You can only split a pair on your first move, and only once.", ephemeral=True)
+            cost = self.round.current.stake  # the second hand gets a stake equal to the first
+            if await self.db.candy_bj_add_stake(self.hand_id, cost) is None:
+                return await interaction.response.send_message(f"You need {cost:,} more candy to split.", ephemeral=True)
+            await interaction.response.defer()
+            self.round.split()
+            await self._continue()
 
 
 class BlackjackCog(commands.Cog):

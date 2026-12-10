@@ -102,11 +102,12 @@ def _draw_card(img: Image.Image, x: int, y: int, card: Optional[Card]) -> None:
         _suit(d, card.suit, centre[0], centre[1], 48 if card.rank != "A" else 62)
 
 
-def _row(img: Image.Image, cards: list[Optional[Card]], y: int) -> None:
+def _row(img: Image.Image, cards: list[Optional[Card]], y: int, left: int = 0, width: int = WIDTH) -> None:
+    """Lay cards out in a row centred in [left, left + width), overlapping them when there are too many to fit."""
     n = len(cards)
-    step = 116 if n <= 5 else (WIDTH - 80 - CARD_W) / (n - 1)
+    step = 116 if n == 1 else max(26, min(116, (width - 40 - CARD_W) / (n - 1)))
     total = CARD_W + (n - 1) * step
-    x0 = (WIDTH - total) / 2
+    x0 = left + (width - total) / 2
     for i, card in enumerate(cards):
         _draw_card(img, int(x0 + i * step), y, card)
 
@@ -128,8 +129,10 @@ def _total_text(cards: list[Card]) -> str:
 
 
 @lru_cache(maxsize=256)
-def _table_png(player: tuple[str, ...], dealer: tuple[str, ...], hide_hole: bool, banner: str) -> bytes:
-    pl = [Card(c[:-1], c[-1]) for c in player]
+def _table_png(
+    hands: tuple[tuple[str, ...], ...], dealer: tuple[str, ...], hide_hole: bool, banners: tuple[str, ...], active: int
+) -> bytes:
+    player_hands = [[Card(c[:-1], c[-1]) for c in hand] for hand in hands]
     de = [Card(c[:-1], c[-1]) for c in dealer]
 
     img = ImageOps.colorize(Image.linear_gradient("L").resize((WIDTH, HEIGHT)), "#0f5a31", "#0a3d22").convert("RGB")
@@ -146,23 +149,44 @@ def _table_png(player: tuple[str, ...], dealer: tuple[str, ...], hide_hole: bool
     _pill(d, right + 8, 22, _total_text(shown) if not hide_hole else f"showing {hand_value(shown)[0]}", "#e8f5ec", "#0a2a14")
     _row(img, [de[0], None] if hide_hole else de, 60)
 
-    # player
-    right = _pill(d, 28, 262, "YOU", "#0a2a14", "#e8f5ec")
-    right = _pill(d, right + 8, 262, _total_text(pl), "#e8f5ec", "#0a2a14")
-    if banner in _BANNERS:
-        fill, ink = _BANNERS[banner]
-        _pill(d, right + 8, 262, banner, fill, ink)
-    _row(img, pl, 304)
+    # player: one hand across the table, or two side by side (the one being played is outlined in gold)
+    count = len(player_hands)
+    column = WIDTH // count
+    for i, cards in enumerate(player_hands):
+        left = i * column
+        banner = banners[i] if i < len(banners) else ""
+        pad = 28 if count == 1 else left + 24
+        if count > 1 and i == active:
+            d.rounded_rectangle((left + 10, 252, left + column - 10, HEIGHT - 22), 16, outline="#f4c542", width=3)
+        label = "YOU" if count == 1 else f"HAND {i + 1}"
+        right = _pill(d, pad, 262, label, "#f4c542" if (count > 1 and i == active) else "#0a2a14",
+                      "#3a2a00" if (count > 1 and i == active) else "#e8f5ec")
+        right = _pill(d, right + 8, 262, _total_text(cards), "#e8f5ec", "#0a2a14")
+        if banner in _BANNERS:
+            fill, ink = _BANNERS[banner]
+            _pill(d, right + 8, 262, banner, fill, ink)
+        _row(img, cards, 304, left, column)
 
     out = BytesIO()
     img.save(out, format="PNG")
     return out.getvalue()
 
 
-def table_attachment(player: list[Card], dealer: list[Card], *, hide_hole: bool, banner: str = "") -> discord.File:
-    """The table as a Discord attachment (reference it from an embed as attachment://blackjack.png)."""
-    png = _table_png(tuple(str(c) for c in player), tuple(str(c) for c in dealer), hide_hole, banner)
-    up = f", showing {dealer[0]}" if hide_hole else f"; dealer has {' '.join(map(str, dealer))}"
-    alt = f"Blackjack table: your hand {' '.join(map(str, player))} (total {hand_value(player)[0]}){up}."
-    return discord.File(BytesIO(png), filename="blackjack.png", description=alt)
+def table_attachment(
+    hands: list[list[Card]], dealer: list[Card], *, hide_hole: bool, banners: Optional[list[str]] = None,
+    active: Optional[int] = None,
+) -> discord.File:
+    """The table as a Discord attachment (reference it from an embed as attachment://blackjack.png).
 
+    `hands` is one list of cards per player hand (two after a split), `banners` an optional result label for each, and
+    `active` the index of the hand currently being played (it gets highlighted when there are two hands)."""
+    png = _table_png(
+        tuple(tuple(str(c) for c in hand) for hand in hands), tuple(str(c) for c in dealer), hide_hole,
+        tuple(banners or ()), -1 if active is None else active,
+    )
+    up = f", showing {dealer[0]}" if hide_hole else f"; dealer has {' '.join(map(str, dealer))}"
+    mine = "; ".join(
+        (f"hand {i + 1}: " if len(hands) > 1 else "your hand ") + f"{' '.join(map(str, h))} (total {hand_value(h)[0]})"
+        for i, h in enumerate(hands)
+    )
+    return discord.File(BytesIO(png), filename="blackjack.png", description=f"Blackjack table: {mine}{up}.")
