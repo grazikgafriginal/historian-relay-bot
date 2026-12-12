@@ -90,17 +90,28 @@ def test_workers_cap_cost_and_hourly_pay():
     run_with_db(body)
 
 
-def test_shield_stacks_and_charges_per_worker():
+def test_shield_price_follows_income_and_a_cooldown_follows_every_shield():
     async def body(db):
-        await db.candy_buy_workers(G, 1, number=1, base_cost=100, step_cost=0, max_workers=100)  # 900 left
-        # (1 worker + 1) * 5 candy * 2h = 20
-        assert await db.candy_buy_shield(G, 1, hours=2, now=10_000, cost_per_worker_hour=5)
+        buy = lambda hours, now, **kw: db.candy_buy_shield(
+            G, 1, hours=hours, now=now, base_per_hour=100, income_pct=50, worker_yield=50, cooldown_s=86_400)
+        await db.candy_update(G, 1, candy=10_000)
+        await db.candy_buy_workers(G, 1, number=4, base_cost=0, step_cost=0, max_workers=100)
+        await db.execute("UPDATE candy_users SET multiplier=2 WHERE user_id='1'"); await db.commit()
+        start = (await db.candy_get(G, 1))["candy"]
+        # price per hour: 100 + 50% of (4 workers x 2 x 50 = 400/hour) = 300; two hours = 600
+        assert await buy(2, 10_000) == ("ok", 600)
         row = await db.candy_get(G, 1)
-        assert row["candy"] == 880 and row["shield_until"] == 10_000 + 7200
-        # buying again while active extends it rather than overwriting
-        assert await db.candy_buy_shield(G, 1, hours=1, now=10_500, cost_per_worker_hour=5)
-        assert (await db.candy_get(G, 1))["shield_until"] == 10_000 + 7200 + 3600
-        assert not await db.candy_buy_shield(G, 1, hours=10_000, now=10_500, cost_per_worker_hour=5)
+        assert row["candy"] == start - 600 and row["shield_until"] == 10_000 + 7200
+        # the cooldown starts when the shield ENDS: nothing can be bought until a day after that
+        assert row["shield_cooldown_until"] == 10_000 + 7200 + 86_400
+        assert await buy(1, 10_500) == ("cooldown", 10_000 + 7200 + 86_400)          # shielded right now
+        assert await buy(1, 10_000 + 7200 + 100) == ("cooldown", 10_000 + 7200 + 86_400)   # shield over, still cooling down
+        assert (await db.candy_get(G, 1))["candy"] == start - 600                      # failed attempts cost nothing
+        assert await buy(1, 10_000 + 7200 + 86_400) == ("ok", 300)                       # the moment the cooldown ends
+        # can't afford it: nothing changes and no cooldown is started
+        await db.candy_update(G, 2, candy=-900)
+        assert await db.candy_buy_shield(G, 2, hours=24, now=5, base_per_hour=100, income_pct=50, worker_yield=50, cooldown_s=86_400) == ("funds", 2400)
+        assert (await db.candy_get(G, 2))["shield_cooldown_until"] == 0
 
     run_with_db(body)
 
@@ -462,16 +473,15 @@ def test_worker_tuning_stays_worth_buying():
     from historian_relay_bot.cogs.candy import DAILY_RANGE
 
     daily_avg = sum(DAILY_RANGE) / 2
-    assert payback_h(1) <= 36  # the first worker pays for itself within ~1.5 days
-    assert payback_h(MAX_WORKERS) <= 40 * 24  # even the last one pays back within ~5 weeks...
-    assert payback_h(MAX_WORKERS, MAX_MULTIPLIER) <= 4 * 24  # ...and within 4 days once you've upgraded fully
-    assert payback_h(MAX_WORKERS) > payback_h(1) * 5  # but later workers are a real decision, not a free click
-    # Workers are a main income source (20/hour each): five early workers earn about two dailies a day, which is what
-    # makes hiring the first goal after the basics. Keep them from running away: five workers must stay under ~3 dailies
-    # a day, and a full 100 workers at 1x (48,000/day) under 50 dailies. If you raise WORKER_YIELD, watch /candystats.
+    assert MAX_WORKERS >= 100_000  # there is no worker limit: only a technical ceiling far out of reach
+    assert payback_h(1) <= 4  # the first worker pays for itself within hours
+    # With no cap the price rise is what keeps growth in check: each extra worker pays back more slowly than the last.
+    assert payback_h(100) <= 3 * 24 and payback_h(1000) > payback_h(100) * 5 and payback_h(10_000) > payback_h(1000) * 5
+    assert payback_h(1000, MAX_MULTIPLIER) <= 3 * 24  # but at a full multiplier even the 1,000th worker pays back in about two days
+    # Workers are the main income: five early workers earn a few dailies a day. Keep that from running away
+    # (50/hour each; if you raise WORKER_YIELD, watch /candystats).
     five_workers_per_day = WORKER_YIELD * 24 * 5
-    assert daily_avg <= five_workers_per_day <= 3 * daily_avg
-    assert WORKER_YIELD * 24 * MAX_WORKERS <= 50 * daily_avg
+    assert 2 * daily_avg <= five_workers_per_day <= 8 * daily_avg
 
 
 def test_upgrade_price_curve_stays_gentle():

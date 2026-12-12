@@ -255,10 +255,10 @@ balance; `/candy help` explains it in Discord):
 | `leaderboard [board]` | Top 10 with an optional board: **`candy`** (richest, default; shows multiplier/workers), **`coinflip`** (biggest *net* coinflip winnings: everything won minus everything lost, with win rate and jackpots) or **`rps`** (net rock-paper-scissors winnings with W-L record) or **`blackjack`** (net blackjack winnings with hands won and naturals). If you're outside the top 10 the footer shows your rank. Mentions render as names without pinging. Coinflip, RPS and blackjack boards start counting from the update (earlier results weren't recorded). |
 | `work` | Every 5 min: 60–120 × multiplier candy (1-in-101 chance of a rare gem: `(n+20) × 20`). |
 | `daily` | Every 20h: 600–1800 × multiplier candy. Claim again within 48h to build a **streak**: +10% per consecutive day, up to +100%. Miss the window and it resets (your best is kept). |
-| `hire [n]` (old name `buy_worker` still works as `!candy buy_worker`) | Hire workers (max 100). Each earns **20 × your multiplier** candy per hour (a main income source: the first worker pays for itself in about 5 hours). The first costs 100 and **every worker you already own adds 25** to the next one's price (so #10 costs 325 and #100 costs 2,575; all 100 total about 134k). At 1× multiplier the first worker pays back in about 5 hours and the last in about 5 days; at a higher multiplier each pays back that many times faster, so upgrading makes the expensive late workers worth buying. Your balance card shows your hourly income. |
+| `hire [n]` (old name `buy_worker` still works as `!candy buy_worker`) | Hire workers, with **no limit**. Each earns **50 × your multiplier** candy per hour. The first costs 100 and **every worker you already own adds 25** to the next one's price (so #10 costs 325, #100 costs 2,575 and #1,000 costs 25,075), so the first worker pays for itself in about 2 hours, the 100th in about 2 days and the 1,000th in about 20 days at 1×. Each extra worker pays back more slowly, which is what keeps growth in check without a cap; a higher multiplier makes every worker pay back that many times faster. (A technical ceiling of a million exists only to keep the numbers inside what Discord and the database can hold.) Your balance card shows your hourly income. |
 | `upgrade` | +1 multiplier (max 10) for 2000 + 1000 × current multiplier: 3,000 for the first, climbing gently to 11,000 for the last (63,000 in all). The multiplier boosts `work`, `daily` and worker pay. |
 | `steal <member> <amount>` | Success chance is a logistic curve centred on 1/5 of the victim's balance (a fifth = coin flip, much more ≈ hopeless), minus 1% per earlier attempt. Fail and you pay the victim a fine of twice what you tried to take (at least 10, at most 300, never more than you have). |
-| `shield <hours>` | Blocks stealing; costs (workers + 1) × 5 candy per hour and stacks with an active shield. |
+| `shield <hours>` | Blocks stealing and the daily card for **up to 24 hours**. It is expensive: 100 candy per hour plus **half of what your workers earn per hour** (workers × multiplier × 50). After the shield ends there is a **24 hour cooldown** before you can buy another, so nobody can stay shielded all the time. You can't buy one while shielded. Your balance card shows when the next one can be bought. |
 | `pardon` | Clears your stealing-attempt penalty for 1000 candy. |
 | `pay <member> <amount>` | Send candy to someone. |
 | `coinflip <amount>` | Double your bet or lose it, with a **🎰 jackpot**: 1 in 50 wins pays **triple** instead. You win **50.98%** of flips and lose 49.02%, which on average gains players about **+4%** of every bet (the exactly fair chance would be 49.02%; this is its mirror image, chosen on purpose). There is no cooldown, so a patient player can grind candy here: watch `/candystats`, and if the economy inflates set `COINFLIP_WIN_CHANCE` in `cogs/candy.py` back to the fair `1 / (2 + (JACKPOT_MULT - 1) / JACKPOT_ODDS)`. On top of that is a **🍀 daily lucky bonus**: each UTC day, the first **2,000 × your multiplier** candy you wager earns **+20%** extra on *wins* (the pool is used up by wins and losses alike, and a bet that straddles the limit only gets the bonus on the part inside it). That's worth at most about 196 candy a day in expectation at 1× (roughly 16% of a `daily`, and it scales with your multiplier), and wagering more doesn't increase it, so it rewards flipping a little each day without being farmable. Your balance card shows how much of today's pool is left. |
@@ -280,15 +280,15 @@ Once a day a card called **Secret Hitler** (the name is `SECRET_CARD_NAME` in `c
 **Take it** gets it; an unclaimed card vanishes after two hours. There is exactly one drop per day: it is recorded in the database,
 so a restart can neither skip it nor repeat it. No drop channels configured means no drops.
 
-- **Using it:** `/secret @member` (or `!secret`, `!sh`) spends one card to move **all of that member's workers to you**, announced in
-  the channel. You can hold at most 100 workers, so if the target has more than fits, only what fits is taken and the rest stays
-  with them (workers are never destroyed).
-- **What stops it:** a shield (the card is kept), a target with no workers, you already holding 100, or no card. It can't be
-  used on yourself or a bot. The card is only spent when the theft actually happens, and the whole move is one database step.
+- **Using it:** `/secret @member` (or `!secret`, `!sh`) spends one card to move **half of that member's workers to you** (rounded down, always at least one), announced in
+  the channel. The other half stays with them, so no worker is destroyed.
+- **What stops it:** a shield (the card is kept), a target with no workers, or no card. **You can't use it on the same person twice
+  in a row**: use it on someone else first (the rule is per card holder, and only a successful use counts). It can't be used on
+  yourself or a bot. The card is only spent when the theft actually happens, and the whole move is one database step.
 - **Seeing it:** `/bal` shows "Holding N card(s)" when you have one. Managers can use `/secretdrop [channel]` to drop a card in the current (or a chosen)
   channel immediately (it doesn't count as the day's drop), which is handy for testing.
 
-Workers earn 20 candy an hour each, so a full set is a lot to lose: a shield is the defence, and `/candystats` will show if this
+Workers earn 50 candy an hour each, so losing half a big set hurts: a shield is the defence (up to a day, then a cooldown), and `/candystats` will show if this
 is shifting the economy too much.
 
 ### Quick game: `/wheel` (also `!wheel`)

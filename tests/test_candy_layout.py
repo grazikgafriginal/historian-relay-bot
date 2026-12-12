@@ -173,3 +173,31 @@ def test_the_coin_is_gold_on_every_side_so_its_colour_never_gives_the_result_awa
         rim, body, ink = art._COINS[kind]
         r, g, b = (int(body[i:i + 2], 16) for i in (1, 3, 5))
         assert r > 200 and g > 170 and b < 120                           # gold, not grey or blue
+
+
+def test_the_shield_command_is_capped_at_a_day_priced_by_income_and_followed_by_a_cooldown():
+    import typing
+
+    from test_candy_qol import G
+
+    assert typing.get_type_hints(candy.CandyCog.shield.callback)["hours"].max == 24 == candy.SHIELD_MAX_HOURS
+
+    async def body(db):
+        cog, ctx, sent = build(db)
+        await db.candy_get(G, 1)
+        await db.execute("UPDATE candy_users SET candy=100000, worker_count=10, multiplier=2 WHERE user_id='1'")
+        await db.commit()
+        # 100 + 50% of (10 workers x 2 x 50 = 1,000/hour) = 600 an hour; 24 hours = 14,400
+        await cog.shield.callback(cog, ctx, 24)
+        assert "shielded against robbers for 24 hour(s) for 14,400 candy" in sent[-1][0].title
+        row = await db.candy_get(G, 1)
+        assert row["shield_cooldown_until"] - row["shield_until"] == candy.SHIELD_COOLDOWN_S
+        await cog.shield.callback(cog, ctx, 1)
+        assert "already shielded" in sent[-1][0].title and "can buy another in" in sent[-1][0].title and sent[-1][1] is True
+        # the card shows the shield, and after it expires, when the next can be bought
+        await db.execute("UPDATE candy_users SET shield_until=1 WHERE user_id='1'")
+        await db.commit()
+        await cog.shield.callback(cog, ctx, 1)
+        assert "on cooldown" in sent[-1][0].title
+
+    scenario(body)

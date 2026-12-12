@@ -48,10 +48,16 @@ MAX_MULTIPLIER = 10
 WORKER_BASE_COST = 100  # the first worker
 WORKER_COST_STEP = 25  # every worker already owned adds this to the next one's price
 SECRET_CARD_NAME = "Secret Hitler"  # the daily drop that takes all of another player's workers (cogs/candy_secret.py)
-WORKER_YIELD = 20  # candy per worker per hour, x your multiplier (was 3, which made passive income a slow side dish)
-MAX_WORKERS = 100
-SHIELD_COST_PER_WORKER_HOUR = 5  # x (workers + 1) x hours
-MAX_SHIELD_HOURS = 720
+WORKER_YIELD = 50  # candy per worker per hour, x your multiplier (was 3, then 20)
+# There is no worker limit. This is only a technical ceiling (a million) that keeps the price sums far inside what Discord's
+# integer options and SQLite can hold; the price rises with every worker owned, so it is out of reach long before.
+MAX_WORKERS = 1_000_000
+# Shield: expensive, short and on a cooldown. It costs SHIELD_BASE_PER_HOUR plus SHIELD_INCOME_PCT % of what your workers earn
+# per hour, for up to SHIELD_MAX_HOURS; after it ends you wait SHIELD_COOLDOWN_S before you can buy another.
+SHIELD_BASE_PER_HOUR = 100
+SHIELD_INCOME_PCT = 50
+SHIELD_MAX_HOURS = 24
+SHIELD_COOLDOWN_S = 24 * 3600
 PARDON_COST = 1000
 STREAK_WINDOW_S = 48 * 3600  # claim again within this long and the streak continues
 STREAK_BONUS_PCT = 10  # extra daily reward per streak day after the first...
@@ -327,7 +333,12 @@ class CandyCog(commands.Cog):
             if workers
             else f"No workers yet · **{mult}x** multiplier"
         )
-        shield = f"Shielded <t:{row['shield_until']}:R>" if row["shield_until"] > now else "No shield"
+        if row["shield_until"] > now:
+            shield = f"Shielded <t:{row['shield_until']}:R>"
+        elif row["shield_cooldown_until"] > now:
+            shield = f"No shield (can buy one <t:{row['shield_cooldown_until']}:R>)"
+        else:
+            shield = "No shield"
         lines = [
             f"**{row['candy']:,}** candy",
             income,
@@ -661,7 +672,7 @@ class CandyCog(commands.Cog):
                 f"`work` · {WORK_RANGE[0]}-{WORK_RANGE[1]} × multiplier, every {WORK_COOLDOWN_S // 60} min\n"
                 f"`daily` · {DAILY_RANGE[0]}-{DAILY_RANGE[1]} × multiplier, every {DAILY_COOLDOWN_S // 3600}h "
                 f"(+{STREAK_BONUS_PCT}% per streak day, max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
-                f"`hire` · passive {WORKER_YIELD} × multiplier per hour each (max {MAX_WORKERS})\n"
+                f"`hire` · passive {WORKER_YIELD} × multiplier per hour each, no limit\n"
                 f"`upgrade` · +1 multiplier (max {MAX_MULTIPLIER})\n"
                 "Hourly gift drops: press the button first!"
             ),
@@ -682,10 +693,10 @@ class CandyCog(commands.Cog):
             embed, "Mischief",
             (
                 "`steal @user <amount>` · risky: about a fifth of their candy is a coin flip\n"
-                f"`shield <hours>` · blocks thieves, (workers + 1) × {SHIELD_COST_PER_WORKER_HOUR} per hour\n"
+                f"`shield <hours>` · blocks thieves for up to {SHIELD_MAX_HOURS}h, then a {SHIELD_COOLDOWN_S // 3600}h cooldown; costs a lot\n"
                 f"`pardon` · wipes your steal attempts, {PARDON_COST} candy\n"
                 "`pay @user <amount>` · send candy\n"
-                f"`/secret @user` · spend a {SECRET_CARD_NAME} card (one drops daily) to take all of their workers"
+                f"`/secret @user` · spend a {SECRET_CARD_NAME} card (one drops daily) to take half of their workers"
             ),
         )
         if getattr(self.bot.cfg, "CANDY_SHORTCUTS_ENABLED", True):
@@ -876,22 +887,32 @@ class CandyCog(commands.Cog):
             ctx, f"You failed and had to pay a fine of {fine:,} candy to {member.display_name}!", _RED, public=True
         )
 
-    @candy.command(name="shield", description="Protect yourself from stealing. Costs (workers + 1) x 5 candy per hour.")
-    async def shield(self, ctx: commands.Context, hours: commands.Range[int, 1, MAX_SHIELD_HOURS]):
+    @candy.command(name="shield", description="Block stealing for up to 24 hours. Pricey, and then a 24 hour cooldown.")
+    async def shield(self, ctx: commands.Context, hours: commands.Range[int, 1, SHIELD_MAX_HOURS]):
         if not await self._gate(ctx):
             return
         db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
-        row = await db.candy_get(g, u)
-        cost = hours * (int(row["worker_count"]) + 1) * SHIELD_COST_PER_WORKER_HOUR
-        if not await db.candy_buy_shield(
-            g, u, hours=hours, now=now_ts(), cost_per_worker_hour=SHIELD_COST_PER_WORKER_HOUR
-        ):
-            have = int((await db.candy_get(g, u))["candy"])
-            await self._reply(ctx, need_more(have, cost, f"for {hours} hour(s) of shield"), _RED)
+        now = now_ts()
+        status, number = await db.candy_buy_shield(
+            g, u, hours=hours, now=now, base_per_hour=SHIELD_BASE_PER_HOUR, income_pct=SHIELD_INCOME_PCT,
+            worker_yield=WORKER_YIELD, cooldown_s=SHIELD_COOLDOWN_S,
+        )
+        if status == "cooldown":
+            row = await db.candy_get(g, u)
+            if row["shield_until"] > now:
+                msg = (f"You are already shielded for {_fmt_wait(int(row['shield_until']) - now)}. "
+                       f"You can buy another in {_fmt_wait(number - now)}.")
+            else:
+                msg = f"Your shield is on cooldown. You can buy another in {_fmt_wait(number - now)}."
+            await self._reply(ctx, msg, _RED)
             return
-        row = await db.candy_get(g, u)
-        left = math.ceil((row["shield_until"] - now_ts()) / 3600)
-        await self._reply(ctx, f"You are shielded against robbers for {left} hour(s)!", _GREEN)
+        if status == "funds":
+            have = int((await db.candy_get(g, u))["candy"])
+            await self._reply(ctx, need_more(have, number, f"for {hours} hour(s) of shield"), _RED)
+            return
+        await self._reply(
+            ctx, f"You are shielded against robbers for {hours} hour(s) for {number:,} candy! "
+                 f"Your next shield can be bought {SHIELD_COOLDOWN_S // 3600} hours after this one ends.", _GREEN)
 
     @candy.command(name="pardon", description="Clear your stealing attempts for 1000 candy.")
     async def pardon(self, ctx: commands.Context):

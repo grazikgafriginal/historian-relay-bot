@@ -110,7 +110,9 @@ CREATE TABLE IF NOT EXISTS guessyear_stats (
   blackjack_naturals INTEGER NOT NULL DEFAULT 0,
   blackjack_net INTEGER NOT NULL DEFAULT 0,       -- lifetime blackjack profit, the blackjack leaderboard
   minigame_net INTEGER NOT NULL DEFAULT 0,        -- lifetime profit from /dice and /wheel
-  secret_cards INTEGER NOT NULL DEFAULT 0,        -- unused daily-drop cards (steal all of someone's workers)
+  secret_cards INTEGER NOT NULL DEFAULT 0,        -- unused daily-drop cards (steal half of someone's workers)
+  secret_last_target TEXT,                        -- who this player last used a card on (never the same person twice in a row)
+  shield_cooldown_until INTEGER NOT NULL DEFAULT 0, -- no new shield can be bought before this time
   welcomed INTEGER NOT NULL DEFAULT 0,            -- 1 once the player has been shown the one-time welcome guide
   total_distance INTEGER NOT NULL DEFAULT 0,
   duel_wins INTEGER NOT NULL DEFAULT 0,

@@ -233,7 +233,7 @@ def test_every_insufficient_funds_message_says_how_much_more_is_needed():
         await check(cog.upgrade.callback(cog, ctx), "You need **2,950** more candy to upgrade (3,000 needed, you have 50).")
         await check(cog.coinflip.callback(cog, ctx, 500), "You need **450** more candy to bet that much (500 needed, you have 50).")
         await check(cog.ticket.callback(cog, ctx, 10), "You need **200** more candy for 10 ticket(s) (250 needed, you have 50).")
-        await check(cog.shield.callback(cog, ctx, 20), "You need **50** more candy for 20 hour(s) of shield (100 needed, you have 50).")
+        await check(cog.shield.callback(cog, ctx, 20), "You need **1,950** more candy for 20 hour(s) of shield (2,000 needed, you have 50).")
         await check(cog.pardon.callback(cog, ctx), "You need **950** more candy to clear your stealing attempts (1,000 needed, you have 50).")
         await check(cog.pay.callback(cog, ctx, member(2), 80), "You need **30** more candy to pay P2 that much (80 needed, you have 50).")
         await check(cog.buy.callback(cog, ctx, item="Lucky Charm"), "You need **250** more candy to buy Lucky Charm (300 needed, you have 50).")
@@ -247,15 +247,15 @@ def test_every_insufficient_funds_message_says_how_much_more_is_needed():
 def test_buy_hint_gives_real_payback_numbers_and_marks_what_is_affordable():
     row = {"candy": 100, "worker_count": 0, "multiplier": 1}
     lines = candy.CandyCog._buy_hint(row).split("\n")
-    # first worker: 100 candy, 3/hour => 100/3 = 33.3 hours
-    assert lines[0] == "✅ **Next worker:** 100 candy → +20/hour (pays back in ~5h)"
+    # first worker: 100 candy, 50/hour => 2 hours
+    assert lines[0] == "✅ **Next worker:** 100 candy → +50/hour (pays back in ~2h)"
     assert lines[1] == "**Upgrade to 2x:** 3,000 candy → +90 per `work`"     # no workers yet, so nothing per hour
     assert len(lines) == 2
 
     row = {"candy": 40, "worker_count": 4, "multiplier": 2}
     lines = candy.CandyCog._buy_hint(row).split("\n")
-    assert lines[0] == "**Next worker:** 200 candy → +40/hour (pays back in ~5h)"   # 100 + 4*25 = 200; 3 x 2 per hour
-    assert lines[1] == "**Upgrade to 3x:** 4,000 candy → +90 per `work`, +80/hour from your workers"
+    assert lines[0] == "**Next worker:** 200 candy → +100/hour (pays back in ~2h)"   # 100 + 4*25 = 200; 50 x 2 per hour
+    assert lines[1] == "**Upgrade to 3x:** 4,000 candy → +90 per `work`, +200/hour from your workers"
     assert len(lines) == 2                                                       # no extra "keep working" line any more
 
     rich = candy.CandyCog._buy_hint({"candy": 10**6, "worker_count": 10, "multiplier": 1})
@@ -263,7 +263,7 @@ def test_buy_hint_gives_real_payback_numbers_and_marks_what_is_affordable():
 
 
 def test_buy_hint_switches_to_days_for_slow_payback_and_disappears_when_everything_is_maxed():
-    slow = candy.CandyCog._buy_hint({"candy": 0, "worker_count": 90, "multiplier": 1})
+    slow = candy.CandyCog._buy_hint({"candy": 0, "worker_count": 200, "multiplier": 1})
     assert "~" in slow and "days" in slow
     maxed = {"candy": 5, "worker_count": candy.MAX_WORKERS, "multiplier": candy.MAX_MULTIPLIER}
     assert candy.CandyCog._buy_hint(maxed) == ""

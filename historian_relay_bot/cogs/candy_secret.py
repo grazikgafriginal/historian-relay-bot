@@ -1,5 +1,6 @@
 """The daily card. Once a day a card drops in one of the gift-drop channels; the first person to press the button takes it. A card
-holder can spend it on another member to take ALL of that member's workers (up to the 100-worker cap). Shields stop it.
+holder can spend it on another member to take HALF of that member's workers (rounded down, at least one). Shields stop it, and
+the same holder can't hit the same person twice in a row.
 
 The name is SECRET_CARD_NAME in cogs/candy.py. Where "once a day" falls is derived from the date, so a restart neither
 skips the day's drop nor repeats it, and what holds the card and the workers is all in the database (see candy_secret_* in db.py).
@@ -61,7 +62,7 @@ class _CardClaimView(discord.ui.View):
         self.stop()
         embed = discord.Embed(
             title=f"{SECRET_CARD_NAME} taken",
-            description=f"{interaction.user.mention} took it. Spend it with `/secret @member` to take all of their workers.",
+            description=f"{interaction.user.mention} took it. Spend it with `/secret @member` to take half of their workers.",
             colour=_GREEN,
         )
         await interaction.response.edit_message(embed=embed, view=None)
@@ -81,7 +82,7 @@ def drop_embed() -> discord.Embed:
         title=f"{SECRET_CARD_NAME} has appeared!",
         description=(
             "Press the button to take it. Whoever holds it can spend it on another member with `/secret @member` "
-            "to **take all of that member's workers**. A shield protects against it. One card drops per day."
+            "to **take half of that member's workers**. A shield protects against it, and you can't hit the same person twice in a row. One card drops per day."
         ),
         colour=_GOLD,
     )
@@ -160,7 +161,7 @@ class CandySecretCog(commands.Cog):
 
     @commands.hybrid_command(
         name="secret", aliases=["secrethitler", "sh"],
-        description=f"Spend a {SECRET_CARD_NAME} card to take ALL of another member's workers.",
+        description=f"Spend a {SECRET_CARD_NAME} card to take half of another member's workers.",
     )
     @app_commands.describe(member="Whose workers to take")
     @commands.guild_only()
@@ -182,13 +183,14 @@ class CandySecretCog(commands.Cog):
             "no_target": f"{member.display_name} hasn't joined the candy event yet.",
             "shielded": f"{member.display_name} is shielded, so it can't touch them. Your card is kept.",
             "no_workers": f"{member.display_name} has no workers to take. Your card is kept.",
-            "full": f"You already have the maximum of {MAX_WORKERS} workers. Your card is kept.",
+            "full": "You can't hold any more workers. Your card is kept.",
+            "repeat": f"You can't use it on {member.display_name} twice in a row. Pick someone else first. Your card is kept.",
         }.get(status)
         if problem:
             await ctx.send(problem, ephemeral=True)
             return
         mine = int((await self.bot.db.candy_get(ctx.guild.id, ctx.author.id))["worker_count"])
-        extra = f" {member.display_name} keeps {left}, because you can only hold {MAX_WORKERS}." if left else ""
+        extra = f" {member.display_name} keeps {left}."
         embed = discord.Embed(
             title=f"{SECRET_CARD_NAME} strikes!",
             description=(

@@ -27,17 +27,29 @@ async def state(db, uid):
 # ---------------------------------------------------------------- spending the card
 
 
-def test_using_a_card_moves_all_the_workers_and_uses_up_the_card():
+def test_using_a_card_moves_half_the_workers_and_uses_up_the_card():
     async def body(db):
         await give(db, 1, workers=5, cards=1)
         await give(db, 2, workers=40)
-        assert await db.candy_secret_use(G, 1, 2, max_workers=100, now=NOW) == ("ok", 40, 0)
-        assert await state(db, 1) == (45, 0) and await state(db, 2) == (0, 0)
+        assert await db.candy_secret_use(G, 1, 2, max_workers=10**6, now=NOW) == ("ok", 20, 20)     # half of 40
+        assert await state(db, 1) == (25, 0) and await state(db, 2) == (20, 0)
         assert (await db.candy_get(G, 2))["stolen_from"] == 1
         # the card is gone, so a second use does nothing
         await give(db, 3, workers=7)
-        assert await db.candy_secret_use(G, 1, 3, max_workers=100, now=NOW) == ("no_card", 0, 0)
+        assert await db.candy_secret_use(G, 1, 3, max_workers=10**6, now=NOW) == ("no_card", 0, 0)
         assert await state(db, 3) == (7, 0)
+
+    scenario(body)
+
+
+def test_half_rounds_down_but_always_takes_at_least_one_worker():
+    async def body(db):
+        for workers, want in ((1, 1), (2, 1), (3, 1), (4, 2), (9, 4), (101, 50)):
+            await give(db, 1, workers=0, cards=1)
+            await db.execute("UPDATE candy_users SET secret_last_target=NULL WHERE user_id='1'"); await db.commit()
+            await give(db, 2, workers=workers)
+            status, moved, left = await db.candy_secret_use(G, 1, 2, max_workers=10**6, now=NOW)
+            assert (status, moved, left) == ("ok", want, workers - want), workers
 
     scenario(body)
 
@@ -48,24 +60,42 @@ def test_nothing_is_taken_and_the_card_is_kept_when_it_cannot_work():
         await give(db, 2, workers=10, shield=NOW + 600)             # shielded
         await give(db, 3, workers=0)                                  # nothing to take
         for target, want in ((2, "shielded"), (3, "no_workers"), (99, "no_target")):
-            assert (await db.candy_secret_use(G, 1, target, max_workers=100, now=NOW))[0] == want
+            assert (await db.candy_secret_use(G, 1, target, max_workers=10**6, now=NOW))[0] == want
         assert await state(db, 1) == (0, 1) and await state(db, 2) == (10, 0)      # card kept, workers untouched
         assert await db.candy_get(G, 99, create=False) is None                    # and a missing target is not created
         # an expired shield no longer protects
         await db.execute("UPDATE candy_users SET shield_until=? WHERE user_id='2'", (NOW - 1,))
         await db.commit()
-        assert (await db.candy_secret_use(G, 1, 2, max_workers=100, now=NOW))[:2] == ("ok", 10)
+        assert (await db.candy_secret_use(G, 1, 2, max_workers=10**6, now=NOW))[:2] == ("ok", 5)
 
     scenario(body)
 
 
-def test_the_worker_cap_is_respected_and_the_rest_stays_with_the_target():
+def test_the_same_person_cannot_be_hit_twice_in_a_row_but_can_be_hit_again_after_someone_else():
     async def body(db):
-        await give(db, 1, workers=90, cards=1)
+        await give(db, 1, workers=0, cards=3)
+        await give(db, 2, workers=40)
+        await give(db, 3, workers=40)
+        assert (await db.candy_secret_use(G, 1, 2, max_workers=10**6, now=NOW))[:2] == ("ok", 20)
+        assert await db.candy_secret_use(G, 1, 2, max_workers=10**6, now=NOW) == ("repeat", 0, 20)   # same target again: refused
+        assert await state(db, 1) == (20, 2) and await state(db, 2) == (20, 0)                       # nothing moved, card kept
+        assert (await db.candy_secret_use(G, 1, 3, max_workers=10**6, now=NOW))[:2] == ("ok", 20)    # someone else is fine...
+        assert (await db.candy_secret_use(G, 1, 2, max_workers=10**6, now=NOW))[:2] == ("ok", 10)    # ...and then the first again
+        # the rule is per card holder: someone else may hit the same target straight away
+        await give(db, 4, workers=0, cards=1)
+        assert (await db.candy_secret_use(G, 4, 2, max_workers=10**6, now=NOW))[0] == "ok"
+
+    scenario(body)
+
+
+def test_the_technical_worker_ceiling_is_respected_and_nothing_is_destroyed():
+    async def body(db):
+        await give(db, 1, workers=95, cards=1)
         await give(db, 2, workers=30)
-        assert await db.candy_secret_use(G, 1, 2, max_workers=100, now=NOW) == ("ok", 10, 20)
-        assert await state(db, 1) == (100, 0) and await state(db, 2) == (20, 0)    # nothing is destroyed: 120 before, 120 after
+        assert await db.candy_secret_use(G, 1, 2, max_workers=100, now=NOW) == ("ok", 5, 25)      # half is 15 but only 5 fit
+        assert await state(db, 1) == (100, 0) and await state(db, 2) == (25, 0)                   # 125 before, 125 after
         await give(db, 1, workers=100, cards=1)
+        await db.execute("UPDATE candy_users SET secret_last_target=NULL WHERE user_id='1'"); await db.commit()
         assert (await db.candy_secret_use(G, 1, 2, max_workers=100, now=NOW))[0] == "full"
         assert await state(db, 1) == (100, 1)
 
@@ -77,9 +107,9 @@ def test_one_card_cannot_be_spent_twice_at_once():
         await give(db, 1, workers=0, cards=1)
         for uid in (2, 3, 4, 5):
             await give(db, uid, workers=10)
-        results = await asyncio.gather(*[db.candy_secret_use(G, 1, uid, max_workers=100, now=NOW) for uid in (2, 3, 4, 5)])
+        results = await asyncio.gather(*[db.candy_secret_use(G, 1, uid, max_workers=10**6, now=NOW) for uid in (2, 3, 4, 5)])
         assert [r[0] for r in results].count("ok") == 1 and [r[0] for r in results].count("no_card") == 3
-        assert (await state(db, 1))[0] == 10                          # only one target was robbed
+        assert (await state(db, 1))[0] == 5                           # only one target was robbed, of half its workers
 
     scenario(body)
 
@@ -115,8 +145,13 @@ def test_the_secret_command_announces_the_theft_publicly_and_explains_every_refu
         assert "yourself" in out[-1][0]
         await sc.secret.callback(sc, ctx, m2)
         embed = out[-1][1]["embed"]
-        assert "took **8** workers" in embed.description and "now have **10**" in embed.description and "ephemeral" not in out[-1][1]
-        assert await state(db, 1) == (10, 0) and await state(db, 2) == (0, 0)
+        assert "took **4** workers" in embed.description and "now have **6**" in embed.description and "ephemeral" not in out[-1][1]
+        assert "keeps 4" in embed.description
+        assert await state(db, 1) == (6, 0) and await state(db, 2) == (4, 0)
+        await give(db, 1, workers=6, cards=1)                                          # another card, same target
+        await sc.secret.callback(sc, ctx, m2)
+        assert "twice in a row" in out[-1][0] and out[-1][1]["ephemeral"] is True
+        assert await state(db, 2) == (4, 0)
 
     scenario(body)
 

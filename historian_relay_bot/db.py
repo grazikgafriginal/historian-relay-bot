@@ -153,6 +153,8 @@ class Database:
                 "blackjack_net": "INTEGER NOT NULL DEFAULT 0",
                 "minigame_net": "INTEGER NOT NULL DEFAULT 0",
                 "secret_cards": "INTEGER NOT NULL DEFAULT 0",
+                "secret_last_target": "TEXT",
+                "shield_cooldown_until": "INTEGER NOT NULL DEFAULT 0",
                 "welcomed": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
@@ -2160,7 +2162,7 @@ class Database:
             await self._conn.commit()
             return int(row["candy"])
 
-    # ---- the daily card ("Secret Hitler"): drop once a day, hold, spend to take all of another player's workers ----
+    # ---- the daily card ("Secret Hitler"): drop once a day, hold, spend to take half of another player's workers ----
 
     async def candy_secret_mark_drop(self, guild_id: int, day: int) -> bool:
         """Record that today's card has dropped. True only for the first caller of the day (so it can't drop twice)."""
@@ -2187,17 +2189,19 @@ class Database:
     async def candy_secret_use(
         self, guild_id: int, user_id: int, target_id: int, *, max_workers: int, now: int
     ) -> tuple[str, int, int]:
-        """Spend one card to move the target's workers to the user, in one transaction. Returns (status, moved, target_left).
+        """Spend one card to move HALF of the target's workers (rounded down, at least one) to the user, in one transaction.
+        Returns (status, moved, target_left).
 
-        Statuses: "ok", "no_card", "no_target" (no account), "shielded", "no_workers" (nothing to take) or "full" (the user is
-        already at max_workers). Anything but "ok" changes nothing and keeps the card. The user can only hold `max_workers`, so
-        if the target has more than fits, only what fits is taken and the rest stays with the target."""
+        Statuses: "ok", "no_card", "no_target" (no account), "shielded", "no_workers" (nothing to take), "repeat" (the user's
+        last card also went to this target: it can't hit the same person twice in a row) or "full" (the user is at the
+        `max_workers` ceiling). Anything but "ok" changes nothing and keeps the card."""
         await self.candy_ensure(guild_id, user_id)
         g, u, t = str(guild_id), str(user_id), str(target_id)
         async with self._lock:
             async def row(uid):
                 async with self._conn.execute(
-                    "SELECT worker_count, secret_cards, shield_until FROM candy_users WHERE guild_id=? AND user_id=?", (g, uid)
+                    "SELECT worker_count, secret_cards, shield_until, secret_last_target FROM candy_users "
+                    "WHERE guild_id=? AND user_id=?", (g, uid)
                 ) as cur:
                     return await cur.fetchone()
 
@@ -2206,6 +2210,8 @@ class Database:
                 return "no_card", 0, 0
             if them is None:
                 return "no_target", 0, 0
+            if me["secret_last_target"] == t:
+                return "repeat", 0, int(them["worker_count"])
             if them["shield_until"] > now:
                 return "shielded", 0, int(them["worker_count"])
             if them["worker_count"] < 1:
@@ -2213,10 +2219,10 @@ class Database:
             room = max_workers - int(me["worker_count"])
             if room < 1:
                 return "full", 0, int(them["worker_count"])
-            moved = min(room, int(them["worker_count"]))
+            moved = min(room, max(1, int(them["worker_count"]) // 2))
             await self._conn.execute(
-                "UPDATE candy_users SET worker_count = worker_count + ?, secret_cards = secret_cards - 1 "
-                "WHERE guild_id=? AND user_id=?", (moved, g, u),
+                "UPDATE candy_users SET worker_count = worker_count + ?, secret_cards = secret_cards - 1, "
+                "secret_last_target = ? WHERE guild_id=? AND user_id=?", (moved, t, g, u),
             )
             await self._conn.execute(
                 "UPDATE candy_users SET worker_count = worker_count - ?, stolen_from = stolen_from + 1 "
@@ -2343,21 +2349,38 @@ class Database:
             await self._conn.commit()
             return cur.rowcount > 0
 
-    async def candy_buy_shield(self, guild_id: int, user_id: int, *, hours: int, now: int, cost_per_worker_hour: int) -> bool:
-        """Shield for `hours` (stacking on any active shield). Costs hours * (workers + 1) * cost_per_worker_hour."""
+    async def candy_buy_shield(
+        self, guild_id: int, user_id: int, *, hours: int, now: int, base_per_hour: int, income_pct: int, worker_yield: int,
+        cooldown_s: int,
+    ) -> tuple[str, int]:
+        """Buy a shield for `hours`. Returns (status, number):
+          ("ok", cost)        bought: shield runs from now, and no new one can be bought until `cooldown_s` after it ends
+          ("cooldown", until) a shield is active or still cooling down, until that time
+          ("funds", cost)     can't afford it
+        Price per hour is `base_per_hour` plus `income_pct`% of the hourly income from your workers (workers x multiplier x
+        `worker_yield`), so it stays a real expense however rich you get. Checked and charged in one step under the lock."""
         await self.candy_ensure(guild_id, user_id)
+        g, u = str(guild_id), str(user_id)
         async with self._lock:
-            cur = await self._conn.execute(
-                """
-                UPDATE candy_users
-                SET candy = candy - (? * (worker_count + 1) * ?),
-                    shield_until = MAX(shield_until, ?) + ? * 3600
-                WHERE guild_id=? AND user_id=? AND candy >= (? * (worker_count + 1) * ?)
-                """,
-                (hours, cost_per_worker_hour, now, hours, str(guild_id), str(user_id), hours, cost_per_worker_hour),
+            async with self._conn.execute(
+                "SELECT candy, worker_count, multiplier, shield_until, shield_cooldown_until FROM candy_users "
+                "WHERE guild_id=? AND user_id=?", (g, u),
+            ) as cur:
+                row = await cur.fetchone()
+            until = max(int(row["shield_until"]), int(row["shield_cooldown_until"]))
+            if until > now:
+                return "cooldown", until
+            per_hour = base_per_hour + int(row["worker_count"]) * int(row["multiplier"]) * worker_yield * income_pct // 100
+            cost = hours * per_hour
+            if int(row["candy"]) < cost:
+                return "funds", cost
+            ends = now + hours * 3600
+            await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ?, shield_until = ?, shield_cooldown_until = ? "
+                "WHERE guild_id=? AND user_id=?", (cost, ends, ends + cooldown_s, g, u),
             )
             await self._conn.commit()
-            return cur.rowcount > 0
+            return "ok", cost
 
     async def candy_clear_stealing_attempts(self, guild_id: int, user_id: int, *, cost: int) -> bool:
         await self.candy_ensure(guild_id, user_id)
