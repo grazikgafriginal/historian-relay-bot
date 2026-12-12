@@ -74,12 +74,30 @@ CANDY_TICKET_PRICE = 25
 CANDY_SHOP_MAX_ITEMS = 25
 
 
-def candy_worker_cost(owned: int, number: int, base: int, step: int) -> int:
+def _sq_sum(m: int) -> int:
+    """Sum of k*k for k in 0..m-1."""
+    return (m - 1) * m * (2 * m - 1) // 6
+
+
+def candy_worker_cost(owned: int, number: int, base: int, step: int, quad_div: int = 0) -> int:
     """Total price of `number` more workers when you already own `owned`.
 
-    Each worker costs `base` plus `step` for every worker owned before it, so the sum is closed-form.
+    The worker with k workers already owned costs `base + step*k + k*k/quad_div` (the last term is left out when
+    `quad_div` is 0), so the price keeps climbing faster the more you own. The sum is closed-form, and the quadratic part
+    is rounded down once over the whole purchase.
     """
-    return number * base + step * (number * owned + number * (number - 1) // 2)
+    total = number * base + step * (number * owned + number * (number - 1) // 2)
+    if quad_div:
+        total += (_sq_sum(owned + number) - _sq_sum(owned)) // quad_div
+    return total
+
+
+# sum of k*k over the `n` workers bought on top of `worker_count` (placeholders: n, n, n -> m = worker_count + n)
+_SQ_SQL = (
+    "((worker_count + ? - 1) * (worker_count + ?) * (2 * (worker_count + ?) - 1)"
+    " - (worker_count - 1) * worker_count * (2 * worker_count - 1)) / 6"
+)
+
 
 class Database:
     def __init__(self, path: str):
@@ -2328,7 +2346,7 @@ class Database:
             return cur.rowcount > 0
 
     async def candy_buy_workers(
-        self, guild_id: int, user_id: int, *, number: int, base_cost: int, step_cost: int, max_workers: int
+        self, guild_id: int, user_id: int, *, number: int, base_cost: int, step_cost: int, max_workers: int, quad_div: int = 0
     ) -> bool:
         """Buy `number` workers at the escalating price (see candy_worker_cost).
 
@@ -2336,8 +2354,8 @@ class Database:
         purchases can't both be charged as if the other hadn't happened.
         """
         await self.candy_ensure(guild_id, user_id)
-        cost_sql = "(? * ? + ? * (? * worker_count + ?))"
-        cost_params = (number, base_cost, step_cost, number, number * (number - 1) // 2)
+        cost_sql = "(? * ? + ? * (? * worker_count + ?) + (CASE WHEN ? > 0 THEN (" + _SQ_SQL + ") / ? ELSE 0 END))"
+        cost_params = (number, base_cost, step_cost, number, number * (number - 1) // 2, quad_div, number, number, number, quad_div or 1)
         async with self._lock:
             cur = await self._conn.execute(
                 f"""

@@ -446,6 +446,32 @@ def test_worker_price_escalates_with_workers_already_owned():
     run_with_db(body)
 
 
+def test_quadratic_worker_price_matches_buying_one_at_a_time_in_python_and_sql():
+    from historian_relay_bot.db import candy_worker_cost
+
+    # a purchase is rounded once overall, so compare against the exact (unrounded) sum
+    for owned in (0, 5, 250):
+        for n in (1, 4, 30):
+            exact = sum(100 + 25 * (owned + i) + (owned + i) ** 2 / 10 for i in range(n))
+            assert abs(candy_worker_cost(owned, n, 100, 25, 10) - exact) < 1
+    assert candy_worker_cost(100, 1, 100, 25, 10) == 3_600 and candy_worker_cost(700, 1, 100, 25, 10) == 66_600
+
+    async def body(db):
+        await db.candy_update(G, 1, candy=10_000_000)
+        total = 0
+        for n in (1, 7, 40, 2):
+            owned = (await db.candy_get(G, 1))["worker_count"]
+            before = (await db.candy_get(G, 1))["candy"]
+            assert await db.candy_buy_workers(G, 1, number=n, base_cost=100, step_cost=25, quad_div=10, max_workers=10_000)
+            charged = before - (await db.candy_get(G, 1))["candy"]
+            assert charged == candy_worker_cost(owned, n, 100, 25, 10)  # SQL and Python agree to the candy
+        # and one that cannot be afforded changes nothing
+        await db.candy_update(G, 1, candy=-(await db.candy_get(G, 1))["candy"] + 5)
+        assert not await db.candy_buy_workers(G, 1, number=1, base_cost=100, step_cost=25, quad_div=10, max_workers=10_000)
+
+    run_with_db(body)
+
+
 def test_escalating_worker_purchases_cannot_be_underpriced_by_racing():
     from historian_relay_bot.db import candy_worker_cost
 
@@ -469,7 +495,12 @@ def test_worker_tuning_stays_worth_buying():
         MAX_MULTIPLIER, MAX_WORKERS, WORKER_BASE_COST, WORKER_COST_STEP, WORKER_YIELD,
     )
 
-    payback_h = lambda n, mult=1: (WORKER_BASE_COST + WORKER_COST_STEP * (n - 1)) / (WORKER_YIELD * mult)
+    from historian_relay_bot.cogs.candy import WORKER_COST_QUAD
+
+    # the price of the worker you buy when you already own n - 1
+    payback_h = lambda n, mult=1: (
+        WORKER_BASE_COST + WORKER_COST_STEP * (n - 1) + (n - 1) ** 2 // WORKER_COST_QUAD
+    ) / (WORKER_YIELD * mult)
     from historian_relay_bot.cogs.candy import DAILY_RANGE
 
     daily_avg = sum(DAILY_RANGE) / 2
@@ -477,7 +508,8 @@ def test_worker_tuning_stays_worth_buying():
     assert payback_h(1) <= 4  # the first worker pays for itself within hours
     # With no cap the price rise is what keeps growth in check: each extra worker pays back more slowly than the last.
     assert payback_h(100) <= 3 * 24 and payback_h(1000) > payback_h(100) * 5 and payback_h(10_000) > payback_h(1000) * 5
-    assert payback_h(1000, MAX_MULTIPLIER) <= 3 * 24  # but at a full multiplier even the 1,000th worker pays back in about two days
+    assert payback_h(700) >= 30 * 24  # the 700th worker is a long-term investment, not a one-hour payback
+    assert payback_h(1000, MAX_MULTIPLIER) <= 14 * 24  # but at a full multiplier even the 1,000th worker pays back within two weeks
     # Workers are the main income: five early workers earn a few dailies a day. Keep that from running away
     # (50/hour each; if you raise WORKER_YIELD, watch /candystats).
     five_workers_per_day = WORKER_YIELD * 24 * 5

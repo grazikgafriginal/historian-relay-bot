@@ -254,7 +254,7 @@ def test_buy_hint_gives_real_payback_numbers_and_marks_what_is_affordable():
 
     row = {"candy": 40, "worker_count": 4, "multiplier": 2}
     lines = candy.CandyCog._buy_hint(row).split("\n")
-    assert lines[0] == "**Next worker:** 200 candy → +100/hour (pays back in ~2h)"   # 100 + 4*25 = 200; 50 x 2 per hour
+    assert lines[0] == "**Next worker:** 201 candy → +100/hour (pays back in ~2h)"   # 100 + 4*25 + 16/10 = 201; 50 x 2 per hour
     assert lines[1] == "**Upgrade to 3x:** 4,000 candy → +90 per `work`, +200/hour from your workers"
     assert len(lines) == 2                                                       # no extra "keep working" line any more
 

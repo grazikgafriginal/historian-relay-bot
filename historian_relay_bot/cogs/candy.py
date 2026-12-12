@@ -44,9 +44,11 @@ MAX_MULTIPLIER = 10
 # worker pays for itself in about a day and a half and 5 of them are worth about a third of a /daily, so they matter
 # immediately; each extra worker costs more (so there's a real "when do I stop?" decision); and because worker pay
 # scales with your multiplier, upgrading makes the expensive late workers worth it.
-#   Nth worker at 1x multiplier pays back in (base + step*(N-1)) / yield hours: #1 33h, #10 108h, #25 233h, #100 858h.
+#   Price of the worker you own k of: base + step*k + k^2/quad. At 1x that pays back in price/yield hours: #1 2h, #100 3d, #300 14d, #700 55d
+#   (a tenth of that at a 10x multiplier).
 WORKER_BASE_COST = 100  # the first worker
-WORKER_COST_STEP = 25  # every worker already owned adds this to the next one's price
+WORKER_COST_STEP = 25  # every worker already owned adds this to the next one's price...
+WORKER_COST_QUAD = 10  # ...plus owned^2 / this, so the price climbs faster and faster (#100 3,600 · #300 16,600 · #700 66,600)
 SECRET_CARD_NAME = "Secret Hitler"  # the daily drop that takes all of another player's workers (cogs/candy_secret.py)
 WORKER_YIELD = 50  # candy per worker per hour, x your multiplier (was 3, then 20)
 # There is no worker limit. This is only a technical ceiling (a million) that keeps the price sums far inside what Discord's
@@ -389,7 +391,7 @@ class CandyCog(commands.Cog):
         lines = []
         worker_cost = None
         if workers < MAX_WORKERS:
-            worker_cost = candy_worker_cost(workers, 1, WORKER_BASE_COST, WORKER_COST_STEP)
+            worker_cost = candy_worker_cost(workers, 1, WORKER_BASE_COST, WORKER_COST_STEP, WORKER_COST_QUAD)
             per_hour = WORKER_YIELD * mult
             hours = worker_cost / per_hour
             payback = f"{hours:.0f}h" if hours < 48 else f"{hours / 24:.1f} days"
@@ -672,7 +674,7 @@ class CandyCog(commands.Cog):
                 f"`work` · {WORK_RANGE[0]}-{WORK_RANGE[1]} × multiplier, every {WORK_COOLDOWN_S // 60} min\n"
                 f"`daily` · {DAILY_RANGE[0]}-{DAILY_RANGE[1]} × multiplier, every {DAILY_COOLDOWN_S // 3600}h "
                 f"(+{STREAK_BONUS_PCT}% per streak day, max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
-                f"`hire` · passive {WORKER_YIELD} × multiplier per hour each, no limit\n"
+                f"`hire` · passive {WORKER_YIELD} × multiplier per hour each, no limit (price rises faster the more you own)\n"
                 f"`upgrade` · +1 multiplier (max {MAX_MULTIPLIER})\n"
                 "Hourly gift drops: press the button first!"
             ),
@@ -756,22 +758,22 @@ class CandyCog(commands.Cog):
             return
         db, g, u = self.bot.db, ctx.guild.id, ctx.author.id
         before = await db.candy_get(g, u)
-        cost = candy_worker_cost(int(before["worker_count"]), number, WORKER_BASE_COST, WORKER_COST_STEP)
+        cost = candy_worker_cost(int(before["worker_count"]), number, WORKER_BASE_COST, WORKER_COST_STEP, WORKER_COST_QUAD)
         if await db.candy_buy_workers(
-            g, u, number=number, base_cost=WORKER_BASE_COST, step_cost=WORKER_COST_STEP, max_workers=MAX_WORKERS
+            g, u, number=number, base_cost=WORKER_BASE_COST, step_cost=WORKER_COST_STEP, quad_div=WORKER_COST_QUAD, max_workers=MAX_WORKERS
         ):
             owned = int(before["worker_count"]) + number
             income = owned * int(before["multiplier"]) * WORKER_YIELD
             msg = f"Hired {number} worker(s) for {cost:,} candy. You now earn {income:,} candy/hour."
             if owned < MAX_WORKERS:
-                msg += f" The next one costs {candy_worker_cost(owned, 1, WORKER_BASE_COST, WORKER_COST_STEP):,}."
+                msg += f" The next one costs {candy_worker_cost(owned, 1, WORKER_BASE_COST, WORKER_COST_STEP, WORKER_COST_QUAD):,}."
             await self._reply(ctx, msg, _GREEN)
             return
         row = await db.candy_get(g, u)
         if row["worker_count"] + number > MAX_WORKERS:
             msg = f"You can't have more than {MAX_WORKERS} workers (you have {row['worker_count']})."
         else:
-            cost = candy_worker_cost(int(row["worker_count"]), number, WORKER_BASE_COST, WORKER_COST_STEP)
+            cost = candy_worker_cost(int(row["worker_count"]), number, WORKER_BASE_COST, WORKER_COST_STEP, WORKER_COST_QUAD)
             msg = need_more(int(row["candy"]), cost, f"to hire {number} worker(s)")
         await self._reply(ctx, msg, _RED)
 
