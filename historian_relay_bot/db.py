@@ -2195,14 +2195,17 @@ class Database:
         row = await self.fetchone("SELECT 1 FROM candy_secret_drops WHERE guild_id=? AND day=?", (str(guild_id), int(day)))
         return row is not None
 
-    async def candy_secret_add(self, guild_id: int, user_id: int, n: int = 1) -> None:
+    async def candy_secret_add(self, guild_id: int, user_id: int, n: int = 1, *, max_held: int = 1) -> bool:
+        """Give a card unless the player already holds `max_held`. Returns whether it was given."""
         await self.candy_ensure(guild_id, user_id)
         async with self._lock:
-            await self._conn.execute(
-                "UPDATE candy_users SET secret_cards = secret_cards + ? WHERE guild_id=? AND user_id=?",
-                (n, str(guild_id), str(user_id)),
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET secret_cards = secret_cards + ? "
+                "WHERE guild_id=? AND user_id=? AND secret_cards + ? <= ?",
+                (n, str(guild_id), str(user_id), n, max_held),
             )
             await self._conn.commit()
+            return cur.rowcount > 0
 
     async def candy_secret_use(
         self, guild_id: int, user_id: int, target_id: int, *, max_workers: int, now: int

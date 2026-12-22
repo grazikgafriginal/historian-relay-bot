@@ -55,10 +55,16 @@ class _CardClaimView(discord.ui.View):
             return
         self.claimed = True  # before any await: the first press wins
         try:
-            await self.cog.bot.db.candy_secret_add(interaction.guild_id, interaction.user.id, 1)
+            given = await self.cog.bot.db.candy_secret_add(interaction.guild_id, interaction.user.id, 1)
         except Exception:
             self.claimed = False
             raise
+        if not given:  # you may hold only one card: leave it for somebody else
+            self.claimed = False
+            await interaction.response.send_message(
+                "You already hold a card. Use it with `/secret @member` first, then you can take another.", ephemeral=True
+            )
+            return
         self.stop()
         embed = discord.Embed(
             title=f"{SECRET_CARD_NAME} taken",

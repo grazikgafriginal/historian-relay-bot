@@ -280,3 +280,16 @@ def test_secretdrop_is_for_managers_and_drops_where_asked_without_using_up_the_d
         assert candy.SECRET_CARD_NAME in there.sent[0]["embed"].title
 
     scenario(body)
+
+
+def test_a_player_can_hold_only_one_card_at_a_time():
+    async def body(db):
+        await give(db, 1)
+        assert await db.candy_secret_add(G, 1) is True
+        assert await db.candy_secret_add(G, 1) is False        # already holding one
+        assert (await state(db, 1))[1] == 1
+        await give(db, 1, workers=0, cards=1)
+        await give(db, 2, workers=10)
+        assert (await db.candy_secret_use(G, 1, 2, max_workers=10**6, now=NOW))[0] == "ok"
+        assert await db.candy_secret_add(G, 1) is True         # spent it, so can take another
+    scenario(body)
