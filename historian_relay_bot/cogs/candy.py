@@ -119,6 +119,11 @@ LUCKY_POOL_PER_MULT = 2000
 LUCKY_BONUS_PCT = 20
 
 
+def _golden_x(row, now: int) -> int:
+    """2 while the player's Golden Ticket is running (cogs/candy_golden.py), else 1."""
+    return 2 if row["golden_until"] > now else 1
+
+
 def _utc_day(now: int) -> int:
     return now // 86400
 
@@ -346,6 +351,8 @@ class CandyCog(commands.Cog):
             income,
             f"Streak **{streak}** (best {row['best_streak']}) · {shield}",
         ]
+        if row["golden_until"] > now:
+            lines.append(f"**Golden Ticket:** income x2 until <t:{row['golden_until']}:R>")
         if detail:
             lines.append(lucky)
             if row["secret_cards"]:
@@ -721,7 +728,7 @@ class CandyCog(commands.Cog):
             wait = row["last_work_ts"] + WORK_COOLDOWN_S - now
             await self._reply(ctx, f"You can work again in {_fmt_wait(wait)}!", _RED)
             return
-        earned = random.randint(*WORK_RANGE) * int(row["multiplier"])
+        earned = random.randint(*WORK_RANGE) * int(row["multiplier"]) * _golden_x(row, now)
         if random.randint(0, RARE_GEM_ODDS - 1) == 0:
             earned = (earned + 20) * 20
             title = f"You found a rare gem and earned {earned:,} candy!"
@@ -744,7 +751,7 @@ class CandyCog(commands.Cog):
             await self._reply(ctx, f"You can claim your daily reward in {_fmt_wait(wait)}!", _RED)
             return
         bonus = min(streak - 1, STREAK_MAX_STEPS) * STREAK_BONUS_PCT
-        earned = random.randint(*DAILY_RANGE) * int(row["multiplier"]) * (100 + bonus) // 100
+        earned = random.randint(*DAILY_RANGE) * int(row["multiplier"]) * _golden_x(row, now) * (100 + bonus) // 100
         await db.candy_update(g, u, candy=earned)
         if streak > 1:
             title = f"You've earned {earned:,} candy! {streak}-day streak (+{bonus}%)"

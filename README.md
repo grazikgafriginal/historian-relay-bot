@@ -288,6 +288,15 @@ so a restart can neither skip it nor repeat it. No drop channels configured mean
 - **Seeing it:** `/bal` shows "Holding N card(s)" when you have one. Managers can use `/secretdrop [channel]` to drop a card in the current (or a chosen)
   channel immediately (it doesn't count as the day's drop), which is handy for testing.
 
+### Golden Ticket and Mystery Crate (`cogs/candy_golden.py`)
+- **Golden Ticket:** a rare drop in the `CANDY_DROP_CHANNEL_IDS` channels (about one every 3 days on average, checked every 10 minutes, so it can
+  be a lot sooner or later). The first member to press **Grab it** gets **x2 on `/work`, `/daily` and worker pay for 24 hours**; `/bal` shows
+  it while it runs. Only one unclaimed ticket is up at a time, and a member whose ticket is still running can't take another (the button
+  tells them and leaves it for others). Unclaimed tickets vanish after an hour. Managers can use `/goldendrop [channel]` to drop one.
+- **Mystery Crate:** `/crate` (`!crate`) costs **1,000 candy** for a random prize, up to 10 a day (UTC). Prizes: 300 (44%), 700 (30%),
+  1,500 (15%), 3,500 (5%), **10,000 jackpot (1%)**, a free worker (2.5%) or a Secret Hitler card (2.5%; paid as 1,500 candy if you already hold
+  one). The average prize is a little under the price, so it also drains candy from the economy. Tune `CRATE_PRIZES` / `CRATE_PRICE` in the cog.
+
 Workers earn 50 candy an hour each, so losing half a big set hurts: a shield is the defence (up to a day, then a cooldown), and `/candystats` will show if this
 is shifting the economy too much.
 

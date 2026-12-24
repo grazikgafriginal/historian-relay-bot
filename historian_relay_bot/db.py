@@ -173,6 +173,9 @@ class Database:
                 "secret_cards": "INTEGER NOT NULL DEFAULT 0",
                 "secret_last_target": "TEXT",
                 "shield_cooldown_until": "INTEGER NOT NULL DEFAULT 0",
+                "golden_until": "INTEGER NOT NULL DEFAULT 0",
+                "crate_day": "INTEGER NOT NULL DEFAULT 0",
+                "crate_count": "INTEGER NOT NULL DEFAULT 0",
                 "welcomed": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
@@ -2413,15 +2416,59 @@ class Database:
             await self._conn.commit()
             return cur.rowcount > 0
 
-    async def candy_pay_workers(self, yield_per_worker: int = 1) -> int:
-        """Hourly payout: each worker earns `yield_per_worker` x the owner's multiplier. Returns accounts paid."""
+    async def candy_pay_workers(self, yield_per_worker: int = 1, now: Optional[int] = None) -> int:
+        """Hourly payout: each worker earns `yield_per_worker` x the owner's multiplier (x2 while a Golden Ticket is active).
+        Returns accounts paid."""
+        now = now_ts() if now is None else now
         async with self._lock:
             cur = await self._conn.execute(
-                "UPDATE candy_users SET candy = candy + worker_count * multiplier * ? WHERE worker_count > 0",
-                (yield_per_worker,),
+                "UPDATE candy_users SET candy = candy + worker_count * multiplier * ? * (CASE WHEN golden_until > ? THEN 2 ELSE 1 END) "
+                "WHERE worker_count > 0",
+                (yield_per_worker, now),
             )
             await self._conn.commit()
             return cur.rowcount or 0
+
+    # ---- golden ticket and mystery crates ----
+
+    async def candy_golden_grant(self, guild_id: int, user_id: int, until: int) -> bool:
+        """Start a Golden Ticket. False if the player already has one running (one at a time)."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET golden_until=? WHERE guild_id=? AND user_id=? AND golden_until <= ?",
+                (until, str(guild_id), str(user_id), now_ts()),
+            )
+            await self._conn.commit()
+            return cur.rowcount > 0
+
+    async def candy_crate_buy(self, guild_id: int, user_id: int, *, price: int, day: int, max_per_day: int) -> str:
+        """Pay for one crate. "ok", "funds" (can't afford it) or "limit" (already opened max_per_day today)."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ?, "
+                "crate_count = CASE WHEN crate_day = ? THEN crate_count + 1 ELSE 1 END, crate_day = ? "
+                "WHERE guild_id=? AND user_id=? AND candy >= ? AND (crate_day != ? OR crate_count < ?)",
+                (price, day, day, str(guild_id), str(user_id), price, day, max_per_day),
+            )
+            await self._conn.commit()
+            if cur.rowcount > 0:
+                return "ok"
+            row = await (await self._conn.execute(
+                "SELECT candy, crate_day, crate_count FROM candy_users WHERE guild_id=? AND user_id=?",
+                (str(guild_id), str(user_id)),
+            )).fetchone()
+            return "limit" if row["crate_day"] == day and row["crate_count"] >= max_per_day else "funds"
+
+    async def candy_grant_workers(self, guild_id: int, user_id: int, n: int, *, max_workers: int) -> None:
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            await self._conn.execute(
+                "UPDATE candy_users SET worker_count = MIN(?, worker_count + ?) WHERE guild_id=? AND user_id=?",
+                (max_workers, n, str(guild_id), str(user_id)),
+            )
+            await self._conn.commit()
 
     async def candy_reset_all(self, guild_id: int) -> int:
         """Reset every balance to STARTING_BALANCE * multiplier."""

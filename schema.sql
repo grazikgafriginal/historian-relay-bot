@@ -113,6 +113,9 @@ CREATE TABLE IF NOT EXISTS guessyear_stats (
   secret_cards INTEGER NOT NULL DEFAULT 0,        -- unused daily-drop cards (steal half of someone's workers)
   secret_last_target TEXT,                        -- who this player last used a card on (never the same person twice in a row)
   shield_cooldown_until INTEGER NOT NULL DEFAULT 0, -- no new shield can be bought before this time
+  golden_until INTEGER NOT NULL DEFAULT 0,        -- Golden Ticket: x2 work/daily/worker income until this time
+  crate_day INTEGER NOT NULL DEFAULT 0,           -- UTC day of the player's last mystery crate
+  crate_count INTEGER NOT NULL DEFAULT 0,         -- crates opened on crate_day (daily cap)
   welcomed INTEGER NOT NULL DEFAULT 0,            -- 1 once the player has been shown the one-time welcome guide
   total_distance INTEGER NOT NULL DEFAULT 0,
   duel_wins INTEGER NOT NULL DEFAULT 0,
