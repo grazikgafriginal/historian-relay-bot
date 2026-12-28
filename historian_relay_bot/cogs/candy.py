@@ -289,6 +289,10 @@ class CandyCog(commands.Cog):
     # Helpers
     # ------------------------------------------------------------------
 
+    async def _rush_x(self, guild_id: int, now: int) -> int:
+        """2 while the server's Sugar Rush is running (the Candy Jar, cogs/candy_party.py), else 1."""
+        return 2 if (await self.bot.db.candy_jar_get(guild_id))[1] > now else 1
+
     @staticmethod
     def _is_admin(ctx: commands.Context) -> bool:
         return bool(ctx.author.guild_permissions.manage_guild)
@@ -430,6 +434,9 @@ class CandyCog(commands.Cog):
             _section(embed, "Goal complete!", "\n".join(f"**{x.name}** — +{x.reward:,} candy" for x in won))
         if not full:  # everyday replies stay short: "What next?" and "What to buy" live on the balance card only
             return embed
+        rush_until = (await self.bot.db.candy_jar_get(g))[1]
+        if rush_until > now_ts():
+            _section(embed, "Sugar Rush!", f"`/work` and `/daily` pay double until <t:{rush_until}:R>")
         done = await self.bot.db.candy_goals_done(g, u)
         _section(embed, "What next?", self._next_step(row, done, now_ts()))
         hint = self._buy_hint(row)
@@ -683,10 +690,14 @@ class CandyCog(commands.Cog):
                 f"(+{STREAK_BONUS_PCT}% per streak day, max +{STREAK_BONUS_PCT * STREAK_MAX_STEPS}%)\n"
                 f"`hire` · passive {WORKER_YIELD} × multiplier per hour each, no limit (price rises faster the more you own)\n"
                 f"`upgrade` · +1 multiplier (max {MAX_MULTIPLIER})\n"
-                "Hourly gift drops: press the button first!"
+                "Hourly gift drops: press the button first!\n"
+                "Piñatas: everyone who takes a swing gets a share"
             ),
         )
-        _section(embed, "Spend", "`shop` · `buy <item>` · `inv`")
+        _section(
+            embed, "Spend",
+            "`shop` · `buy <item>` · `inv` · `/crate`\n`/jar <amount>` · fill the server jar to start a Sugar Rush (double `work` and `daily`)",
+        )
         _section(
             embed, "Gamble",
             (
@@ -728,12 +739,15 @@ class CandyCog(commands.Cog):
             wait = row["last_work_ts"] + WORK_COOLDOWN_S - now
             await self._reply(ctx, f"You can work again in {_fmt_wait(wait)}!", _RED)
             return
-        earned = random.randint(*WORK_RANGE) * int(row["multiplier"]) * _golden_x(row, now)
+        rush = await self._rush_x(g, now)
+        earned = random.randint(*WORK_RANGE) * int(row["multiplier"]) * _golden_x(row, now) * rush
         if random.randint(0, RARE_GEM_ODDS - 1) == 0:
             earned = (earned + 20) * 20
             title = f"You found a rare gem and earned {earned:,} candy!"
         else:
             title = f"You mined for gems and earned {earned:,} candy!"
+        if rush > 1:
+            title += " (Sugar Rush x2)"
         await db.candy_update(g, u, candy=earned, work_count=1)
         await self._reply(ctx, title, _GREEN)
 
@@ -751,12 +765,15 @@ class CandyCog(commands.Cog):
             await self._reply(ctx, f"You can claim your daily reward in {_fmt_wait(wait)}!", _RED)
             return
         bonus = min(streak - 1, STREAK_MAX_STEPS) * STREAK_BONUS_PCT
-        earned = random.randint(*DAILY_RANGE) * int(row["multiplier"]) * _golden_x(row, now) * (100 + bonus) // 100
+        rush = await self._rush_x(g, now)
+        earned = random.randint(*DAILY_RANGE) * int(row["multiplier"]) * _golden_x(row, now) * rush * (100 + bonus) // 100
         await db.candy_update(g, u, candy=earned)
         if streak > 1:
             title = f"You've earned {earned:,} candy! {streak}-day streak (+{bonus}%)"
         else:
             title = f"You've earned {earned:,} candy! Come back tomorrow to start a streak."
+        if rush > 1:
+            title += " (Sugar Rush x2)"
         await self._reply(ctx, title, _GREEN)
 
     @candy.command(name="hire", aliases=["buy_worker"], description="Hire workers that earn candy every hour (price rises with each one).")

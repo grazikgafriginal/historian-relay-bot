@@ -297,6 +297,15 @@ so a restart can neither skip it nor repeat it. No drop channels configured mean
   1,500 (15%), 3,500 (5%), **10,000 jackpot (1%)**, a free worker (2.5%) or a Secret Hitler card (2.5%; paid as 1,500 candy if you already hold
   one). The average prize is a little under the price, so it also drains candy from the economy. Tune `CRATE_PRIZES` / `CRATE_PRICE` in the cog.
 
+### Candy Piñata and Candy Jar (`cogs/candy_party.py`)
+- **Candy Piñata:** drops in the `CANDY_DROP_CHANNEL_IDS` channels (about one every 8 hours on average). Anyone can press **Swing!** once
+  every 5 seconds, and it bursts after 15 hits. The pot is **2,000 + 300 per player**, split evenly between everyone who hit it, and the
+  final hit gets **+500**. If nobody swings for 10 minutes, those who did split the pot (no final bonus). Only one piñata is up at a time.
+  Managers can use `/pinatadrop [channel]` to drop one. A piñata that is up when the bot restarts is lost (nothing was paid or taken).
+- **Candy Jar:** `/jar` shows the server's jar and `/jar <amount>` pours candy in. When it holds `CANDY_JAR_GOAL` (default 100,000) it
+  empties and a **Sugar Rush** starts: `/work` and `/daily` pay double for everyone for an hour (on top of a Golden Ticket; worker pay is
+  not affected). Only what the jar still needs is taken, and filling it again during a rush adds another hour.
+
 Workers earn 50 candy an hour each, so losing half a big set hurts: a shield is the defence (up to a day, then a cooldown), and `/candystats` will show if this
 is shifting the economy too much.
 
@@ -404,6 +413,7 @@ Config (env or `CONFIG_JSON`; the channel lists are comma-separated ids):
 - `CANDY_WORK_CHANNEL_IDS` (optional) — a separate allow-list for `/candy work`; empty = same as above.
 - `CANDY_DROP_CHANNEL_IDS` (optional) — comma-separated channels the gift drops appear in. Every drop goes to one of them at random, never the same one twice in a row, so members have to watch several. Empty = no drops.
 - `CANDY_DROP_INTERVAL_MINUTES` (optional, default 60) — time between gift drops. Each drop is also delayed by a random 0-50% of this, so the timing is unpredictable too.
+- `CANDY_JAR_GOAL` (optional, default 100000) — candy needed to fill the Candy Jar and start a Sugar Rush.
 - `CANDY_SHOP_LOG_CHANNEL_ID` (optional) — channel that gets a message for every shop purchase.
 - `CANDY_RPS_LOG_CHANNEL_ID` (optional) — moderator log for rock-paper-scissors matches (see below).
 - `CANDY_RPS_MAX_PAIR_MATCHES` (default `5`, `0` = no limit) — most `/rps` matches the same two players may play against each other within 24 hours (see below).

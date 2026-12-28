@@ -373,6 +373,14 @@ CREATE TABLE IF NOT EXISTS candy_secret_drops (
   PRIMARY KEY (guild_id, day)
 );
 
+-- The server-wide Candy Jar (cogs/candy_party.py): candy poured in so far, and the Sugar Rush that filling it starts.
+CREATE TABLE IF NOT EXISTS candy_jar (
+  guild_id TEXT PRIMARY KEY,
+  amount INTEGER NOT NULL DEFAULT 0,
+  rush_until INTEGER NOT NULL DEFAULT 0,  -- /work and /daily pay double until this time
+  fills INTEGER NOT NULL DEFAULT 0
+);
+
 -- The lottery pot is derived from tickets (TICKET_PRICE candy each), so there is no separate pot row.
 CREATE TABLE IF NOT EXISTS candy_lottery_tickets (
   guild_id TEXT NOT NULL,

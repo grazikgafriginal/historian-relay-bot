@@ -177,6 +177,8 @@ class Database:
                 "crate_day": "INTEGER NOT NULL DEFAULT 0",
                 "crate_count": "INTEGER NOT NULL DEFAULT 0",
                 "welcomed": "INTEGER NOT NULL DEFAULT 0",
+                "jar_given": "INTEGER NOT NULL DEFAULT 0",
+                "pinata_hits": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
         }
@@ -2469,6 +2471,59 @@ class Database:
                 (max_workers, n, str(guild_id), str(user_id)),
             )
             await self._conn.commit()
+
+    # ---- pinata and candy jar ----
+
+    async def candy_pinata_pay(self, guild_id: int, awards: dict[int, tuple[int, int]]) -> None:
+        """Pay everyone who hit a pinata, in one commit. awards = {user_id: (candy, hits landed)}."""
+        for user_id in awards:
+            await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            await self._conn.executemany(
+                "UPDATE candy_users SET candy = candy + ?, pinata_hits = pinata_hits + ? WHERE guild_id=? AND user_id=?",
+                [(candy, hits, str(guild_id), str(user_id)) for user_id, (candy, hits) in awards.items()],
+            )
+            await self._conn.commit()
+
+    async def candy_jar_get(self, guild_id: int) -> tuple[int, int, int]:
+        """(candy in the jar, Sugar Rush end time, times filled)."""
+        row = await self.fetchone("SELECT amount, rush_until, fills FROM candy_jar WHERE guild_id=?", (str(guild_id),))
+        return (int(row["amount"]), int(row["rush_until"]), int(row["fills"])) if row else (0, 0, 0)
+
+    async def candy_jar_donate(
+        self, guild_id: int, user_id: int, amount: int, *, goal: int, rush_seconds: int, now: int
+    ) -> tuple[str, int, int, int]:
+        """Move candy into the guild's jar. Returns (status, candy taken, candy now in the jar, Sugar Rush end).
+
+        status is "funds" (nothing taken), "added", or "filled" (the jar emptied and a Sugar Rush started, or a running one
+        got longer). Only what the jar still needs is taken, so overfilling costs nothing extra."""
+        await self.candy_ensure(guild_id, user_id)
+        async with self._lock:
+            row = await (await self._conn.execute(
+                "SELECT amount, rush_until, fills FROM candy_jar WHERE guild_id=?", (str(guild_id),)
+            )).fetchone()
+            held, rush_until, fills = (row["amount"], row["rush_until"], row["fills"]) if row else (0, 0, 0)
+            given = min(amount, max(1, goal - held))
+            cur = await self._conn.execute(
+                "UPDATE candy_users SET candy = candy - ?, jar_given = jar_given + ? "
+                "WHERE guild_id=? AND user_id=? AND candy >= ?",
+                (given, given, str(guild_id), str(user_id), given),
+            )
+            if cur.rowcount == 0:
+                await self._conn.commit()
+                return "funds", 0, held, rush_until
+            held += given
+            status = "added"
+            if held >= goal:
+                status, held, fills = "filled", 0, fills + 1
+                rush_until = max(now, rush_until) + rush_seconds
+            await self._conn.execute(
+                "INSERT INTO candy_jar(guild_id, amount, rush_until, fills) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(guild_id) DO UPDATE SET amount=excluded.amount, rush_until=excluded.rush_until, fills=excluded.fills",
+                (str(guild_id), held, rush_until, fills),
+            )
+            await self._conn.commit()
+            return status, given, held, rush_until
 
     async def candy_reset_all(self, guild_id: int) -> int:
         """Reset every balance to STARTING_BALANCE * multiplier."""
