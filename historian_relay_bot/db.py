@@ -2525,6 +2525,14 @@ class Database:
             await self._conn.commit()
             return status, given, held, rush_until
 
+    async def candy_wrapped_rows(self, guild_id: int) -> list[aiosqlite.Row]:
+        """Every account's year-end figures, for /wrapped."""
+        return await self.fetchall(
+            "SELECT user_id, candy, steals_won, stolen_from, coinflip_net, work_count FROM candy_users "
+            "WHERE guild_id=? ORDER BY rowid",
+            (str(guild_id),),
+        )
+
     async def candy_reset_all(self, guild_id: int) -> int:
         """Reset every balance to STARTING_BALANCE * multiplier."""
         async with self._lock:

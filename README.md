@@ -306,6 +306,10 @@ so a restart can neither skip it nor repeat it. No drop channels configured mean
   empties and a **Sugar Rush** starts: `/work` and `/daily` pay double for everyone for an hour (on top of a Golden Ticket; worker pay is
   not affected). Only what the jar still needs is taken, and filling it again during a rush adds another hour.
 
+### Year-end results: `/wrapped` (`cogs/candy_wrapped.py`)
+Server managers only. Prints the richest players, most successful steals, most robbed, coinflip losers and winner (net results), most
+`/work` shifts and the candy in circulation, without bots. The counters carry no dates, so run it on 31 December.
+
 Workers earn 50 candy an hour each, so losing half a big set hurts: a shield is the defence (up to a day, then a cooldown), and `/candystats` will show if this
 is shifting the economy too much.
 
