@@ -179,6 +179,7 @@ class Database:
                 "welcomed": "INTEGER NOT NULL DEFAULT 0",
                 "jar_given": "INTEGER NOT NULL DEFAULT 0",
                 "pinata_hits": "INTEGER NOT NULL DEFAULT 0",
+                "last_steal_ts": "INTEGER NOT NULL DEFAULT 0",
             },
             "candy_shop_items": {"available_until": "INTEGER"},
         }
@@ -2296,7 +2297,7 @@ class Database:
 
     async def candy_claim_cooldown(self, guild_id: int, user_id: int, column: str, now: int, cooldown: int) -> bool:
         """Start a cooldown if it has elapsed. False if the user is still on cooldown."""
-        if column not in ("last_work_ts", "last_daily_ts"):
+        if column not in ("last_work_ts", "last_daily_ts", "last_steal_ts"):
             raise ValueError(column)
         await self.candy_ensure(guild_id, user_id)
         async with self._lock:

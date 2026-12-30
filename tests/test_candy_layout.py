@@ -54,6 +54,7 @@ def test_a_failed_steal_fines_in_proportion_to_the_attempt_not_a_flat_300():
 
     async def body(db):
         cog, ctx, sent = build(db)
+        cog.bot.cfg.CANDY_STEAL_COOLDOWN_SECONDS = 0                      # this test is about fines, not the wait
         await db.candy_get(G, 1)
         await db.candy_get(G, 2)
         import random

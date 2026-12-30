@@ -30,6 +30,7 @@ log = logging.getLogger("historian_relay.candy")
 WORK_COOLDOWN_S = 5 * 60
 WORK_RANGE = (60, 120)  # x multiplier (avg 90; was 50-100, avg 75)
 RARE_GEM_ODDS = 101  # 1-in-101 chance of a rare gem on /work
+STEAL_COOLDOWN_S = 5 * 60  # one attempt per thief; CANDY_STEAL_COOLDOWN_SECONDS overrides it (0 = off)
 DAILY_COOLDOWN_S = 20 * 3600
 DAILY_RANGE = (600, 1800)  # x multiplier (avg 1200; was 500-1500, avg 1000), before the streak bonus
 # Upgrade price = BASE + STEP x your current multiplier. The first upgrade (1x -> 2x) costs 3000, but the price climbs
@@ -712,7 +713,8 @@ class CandyCog(commands.Cog):
         _section(
             embed, "Mischief",
             (
-                "`steal @user <amount>` · risky: about a fifth of their candy is a coin flip\n"
+                "`steal @user <amount>` · risky: about a fifth of their candy is a coin flip"
+                f"{self._steal_wait_note()}\n"
                 f"`shield <hours>` · blocks thieves for up to {SHIELD_MAX_HOURS}h, then a {SHIELD_COOLDOWN_S // 3600}h cooldown; costs a lot\n"
                 f"`pardon` · wipes your steal attempts, {PARDON_COST} candy\n"
                 "`pay @user <amount>` · send candy\n"
@@ -870,6 +872,15 @@ class CandyCog(commands.Cog):
 
     # ---- player vs player ----
 
+    def _steal_cooldown(self) -> int:
+        return getattr(self.bot.cfg, "CANDY_STEAL_COOLDOWN_SECONDS", STEAL_COOLDOWN_S)
+
+    def _steal_wait_note(self) -> str:
+        seconds = self._steal_cooldown()
+        if not seconds:
+            return ""
+        return f", one try every {seconds // 60} min" if seconds % 60 == 0 else f", one try every {seconds}s"
+
     @candy.command(name="steal", description="Try stealing candy from a member. Risky!")
     async def steal(self, ctx: commands.Context, member: discord.Member, amount: commands.Range[int, 1, MAX_AMOUNT]):
         if not await self._gate(ctx):
@@ -896,6 +907,12 @@ class CandyCog(commands.Cog):
             return
 
         robber = await db.candy_get(g, u)
+        # Only a real attempt starts the cooldown: the refusals above cost nothing and can be corrected straight away.
+        cooldown, now = self._steal_cooldown(), now_ts()
+        if not await db.candy_claim_cooldown(g, u, "last_steal_ts", now, cooldown):
+            robber = await db.candy_get(g, u)
+            await self._reply(ctx, f"You can steal again in {_fmt_wait(robber['last_steal_ts'] + cooldown - now)}!", _RED)
+            return
         chance = steal_success_chance(amount, int(victim["candy"]), int(robber["stealing_attempts"]))
         await db.candy_update(g, u, stealing_attempts=1)
 
