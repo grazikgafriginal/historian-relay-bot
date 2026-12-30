@@ -132,6 +132,7 @@ class HistorianRelayBot(commands.Bot):
             await self.load_extension("historian_relay_bot.cogs.candy_golden")
             await self.load_extension("historian_relay_bot.cogs.candy_party")
             await self.load_extension("historian_relay_bot.cogs.candy_wrapped")
+            await self.load_extension("historian_relay_bot.cogs.candy_batch")
             if self.cfg.CANDY_SHORTCUTS_ENABLED:
                 await self.load_extension("historian_relay_bot.cogs.candy_shortcuts")
 

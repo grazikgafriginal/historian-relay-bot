@@ -2121,6 +2121,24 @@ class Database:
             await self._conn.commit()
             return cur.rowcount > 0
 
+    async def candy_grant_many(self, guild_id: int, user_ids: list[int], amount: int) -> None:
+        """Add `amount` to each account (opening any that don't exist yet) in one commit: all of them or none."""
+        async with self._lock:
+            try:
+                for uid in user_ids:
+                    await self._conn.execute(
+                        "INSERT OR IGNORE INTO candy_users(guild_id, user_id, candy) VALUES (?, ?, ?)",
+                        (str(guild_id), str(uid), CANDY_STARTING_BALANCE),
+                    )
+                    await self._conn.execute(
+                        "UPDATE candy_users SET candy = candy + ? WHERE guild_id=? AND user_id=?",
+                        (int(amount), str(guild_id), str(uid)),
+                    )
+                await self._conn.commit()
+            except BaseException:
+                await self._conn.rollback()
+                raise
+
     async def candy_flip_settle(
         self,
         guild_id: int,

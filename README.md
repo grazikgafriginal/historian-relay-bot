@@ -266,6 +266,7 @@ balance; `/candy help` explains it in Discord):
 | `shop` · `buy <item>` · `inventory [member]` | Spend candy. `buy` autocompletes item names (or use the `#number` from `shop`). Role items grant the role instantly and can be bought once; perks are repeatable and recorded in your inventory. |
 | `shop_seed` · `shop_add` · `shop_remove` | Server managers only (see "The shop" below). |
 | `draw` · `grant <member> <amount>` · `reset [confirm]` | Server managers only (`Manage Server`): draw the lottery, give free candy, reset every balance to 1000 × multiplier. |
+| `grantmany <amount> <members…>` | Server managers only: give the same amount to up to 50 members at once (`!givemany` also works). List them as mentions or user IDs separated by spaces. It shows the names and the total first and pays only after you press **Give candy**. |
 
 ### Coin toss animation (`/flip`)
 A flip first posts "Flipping the coin…" with a short animated GIF of a coin tossed into the air (about 2 seconds). It lands on **H**
